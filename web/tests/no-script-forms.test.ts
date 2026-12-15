@@ -247,7 +247,7 @@ describe('other response types on /apply/ and /join/', () => {
     // the hooks run, so it carries none of the hook headers, route policy included. It has no private content. What these tests can pin is that
     // nobody turned the check off or trusted other origins.
     const config = await Bun.file(`${import.meta.dir}/../vite.config.ts`).text();
-    expect(config).not.toMatch(/csrf|trustedOrigins/);
+    expect(config).not.toMatch(/csrf|checkOrigin|trustedOrigins/);
   });
 });
 
