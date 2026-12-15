@@ -1,6 +1,6 @@
-import type { Handle } from '@sveltejs/kit';
-import { building, dev } from '$app/environment';
-import { env } from '$env/dynamic/private';
+import type { Handle } from '@sveltejs/kit/hooks';
+import { building, dev } from '$app/env';
+import * as env from '$app/env/private';
 import { previewEditorLink, publishedPreviewCookie } from '$lib/server/local-preview';
 import { resolveMemberSession } from '$lib/server/member-auth';
 import { mediaOriginOf } from '$lib/render-body';

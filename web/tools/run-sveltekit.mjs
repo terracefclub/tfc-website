@@ -9,9 +9,8 @@ if (!['dev', 'build', 'preview'].includes(command)) {
   throw new Error(`Unsupported SvelteKit command: ${command ?? '(missing)'}`);
 }
 
-// Vite still reads the root tsconfig.json, which extends this generated file.
-// Keep that type-check config at its default location while the dev server has
-// an isolated manifest. Build and preview share one stable output directory.
+// Generate types at the path the root tsconfig uses. Dev servers keep their own
+// route manifests, while build and preview share one stable output directory.
 const sync = spawnSync(process.execPath, [resolve(root, 'tools/sveltekit-sync.mjs')], {
   cwd: root,
   stdio: 'inherit'

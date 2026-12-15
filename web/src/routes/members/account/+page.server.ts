@@ -1,7 +1,7 @@
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { memberApi, MemberApiError } from '$lib/server/member-api';
-import { endMemberSession } from '$lib/server/member-auth';
+import { authSettings, endMemberSession } from '$lib/server/member-auth';
 
 export const load: PageServerLoad = () => ({});
 
@@ -25,6 +25,6 @@ export const actions: Actions = {
     } catch (error) { return fail(error instanceof MemberApiError && error.status === 400 ? 400 : 503, { error: error instanceof MemberApiError && error.status === 400 ? 'That confirmation expired or was already used. Start again.' : message(error) }); }
     let destination = '/';
     try { destination = await endMemberSession(cookies); } catch { /* the CMS already refuses this account */ }
-    redirect(303, destination);
+    redirect(303, destination, { external: destination !== '/' && [authSettings().issuer.origin] });
   },
 };
