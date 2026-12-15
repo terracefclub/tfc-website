@@ -18,6 +18,7 @@ import { lifecycleCollections } from './lifecycle/collections'
 import { rosterCollections } from './lifecycle/roster-collections'
 import { lifecycleEndpoints } from './lifecycle/endpoints'
 import { cmsRuntimeOrigin } from './runtime-policy'
+import { useLocalJSONFields } from './components/local-json-config'
 
 const dirname = path.dirname(fileURLToPath(import.meta.url))
 const origin = cmsRuntimeOrigin()
@@ -41,4 +42,4 @@ export default buildConfig({
   typescript: { outputFile: path.resolve(dirname, '../payload-types.ts') },
   cors: [origin],
   csrf: [origin],
-})
+}).then(useLocalJSONFields)

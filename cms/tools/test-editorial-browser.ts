@@ -1,4 +1,4 @@
-import { chromium, type BrowserContext, type Page } from 'playwright'
+import { chromium, type BrowserContext, type BrowserContextOptions, type Page } from 'playwright'
 import { localFixtureCredentials } from './local-fixtures'
 
 const origin = process.env.CMS_ORIGIN || 'http://127.0.0.1:3040'
@@ -17,9 +17,23 @@ let stage = 'start', count = 0
 class TestFailure extends Error {}
 const assert = (condition: unknown, message: string) => { if (!condition) throw new TestFailure(message); count++ }
 const contexts: BrowserContext[] = []
-async function signIn(username: string, password: string, tamperState = false) {
-  const context = await browser.newContext()
+const fixtureOrigins = new Set([origin, issuer, ...(webOrigin ? [webOrigin] : [])].map(value => new URL(value).origin))
+const isFixtureURL = (url: URL) => fixtureOrigins.has(url.origin) || url.protocol === 'data:'
+let externalRequests = 0
+async function fixtureContext(options: BrowserContextOptions = {}) {
+  const context = await browser.newContext({ ...options, serviceWorkers: 'block' })
   contexts.push(context)
+  context.on('request', request => {
+    if (!isFixtureURL(new URL(request.url()))) externalRequests++
+  })
+  await context.route('**/*', async route => {
+    if (isFixtureURL(new URL(route.request().url()))) await route.continue()
+    else await route.abort('blockedbyclient')
+  })
+  return context
+}
+async function signIn(username: string, password: string, tamperState = false) {
+  const context = await fixtureContext()
   const page = await context.newPage()
   page.on('pageerror', (error) => console.error(`CMS client exception: ${['TypeError', 'ReferenceError', 'SyntaxError', 'Error'].includes(error.name) ? error.name : 'unclassified'}.`))
   page.on('response', (response) => {
@@ -86,6 +100,9 @@ async function signOut(page: Page) {
   assert(!(await me(page)).user, 'Logout retained editorial access')
 }
 let createdEvent: number | undefined
+let createdPost: number | undefined
+let preferencePath: string | undefined
+let editorPage: Page | undefined
 let adminPage: Page | undefined
 try {
   stage = 'administrator sign-in'
@@ -93,6 +110,7 @@ try {
   assert((await me(adminPage)).user?.role === 'admin', 'Administrator mapping failed')
   stage = 'editor sign-in and immutable account'
   const editor = await signIn('local-editorial-editor', credentials.editorialEditorPassword)
+  editorPage = editor.page
   const first = await me(editor.page)
   assert(first.user?.collection === 'users' && first.user?.role === 'editor', 'Editor login denied')
   assert(!first.token && !first.user.identityKey, 'Private identity data exposed')
@@ -128,10 +146,67 @@ try {
   }, { origin, id: createdEvent }, { timeout: 20_000 })
   const saved = await editor.page.request.get(`${origin}/api/events/${createdEvent}?draft=true`)
   assert((await saved.json()).title === 'Edited from the Terrace dashboard', 'Draft UI changes did not persist')
+
+  stage = 'first-party JSON fields, keyboard and draft validation'
+  const post = await editor.page.request.post(`${origin}/api/posts?draft=true`, {
+    headers: { origin },
+    data: { slug: `json-browser-${crypto.randomUUID()}`, title: 'Synthetic JSON browser test', categories: ['original'] },
+  })
+  assert(post.ok(), 'Unable to create synthetic JSON draft')
+  createdPost = (await post.json()).doc.id
+  await editor.page.goto(`${origin}/admin/collections/posts/${createdPost}`)
+  const categories = editor.page.getByRole('textbox', { name: 'Categories', exact: true })
+  const tags = editor.page.getByRole('textbox', { name: 'Tags', exact: true })
+  const saveDraft = editor.page.getByRole('button', { name: /^save draft$/i })
+  await categories.focus()
+  assert(await categories.evaluate(input => input === input.ownerDocument.activeElement), 'JSON label did not identify a keyboard-focusable control')
+  await editor.page.keyboard.press('Tab')
+  assert(!(await categories.evaluate(input => input === input.ownerDocument.activeElement)), 'JSON control trapped keyboard focus')
+  await tags.fill('["changed"]')
+  await categories.fill('["incomplete"')
+  assert(await editor.page.getByRole('alert').filter({ hasText: 'Enter valid JSON before saving.' }).isVisible(), 'Malformed JSON did not show a clear error')
+  assert(await categories.getAttribute('aria-invalid') === 'true', 'Malformed JSON was not marked invalid')
+  const writtenDespiteError = editor.page.waitForRequest(request =>
+    request.method() === 'PATCH' && new URL(request.url()).pathname === `/api/posts/${createdPost}`,
+  { timeout: 1000 }).then(() => true, (error: unknown) => {
+    if (error instanceof Error && error.name === 'TimeoutError') return false
+    throw error
+  })
+  if (await saveDraft.isEnabled()) await saveDraft.click()
+  await editor.page.keyboard.press('Control+s')
+  assert(!await writtenDespiteError, 'Save Draft submitted with malformed JSON')
+  const unchanged = await (await editor.page.request.get(`${origin}/api/posts/${createdPost}?draft=true`)).json()
+  assert(unchanged.categories?.[0] === 'original' && unchanged.tags?.[0] !== 'changed', 'Malformed edit saved stale form values')
+  const literal = '<em data-terrace-json-literal>Plain text</em>'
+  await categories.fill(JSON.stringify([literal]))
+  assert(await categories.getAttribute('aria-invalid') === 'false', 'Corrected JSON stayed invalid')
+  await saveDraft.click()
+  await editor.page.waitForFunction(async ({ currentOrigin, id, expected }) => {
+    const response = await fetch(`${currentOrigin}/api/posts/${id}?draft=true`)
+    if (!response.ok) return false
+    const data = await response.json()
+    return data.categories?.[0] === expected && data.tags?.[0] === 'changed'
+  }, { currentOrigin: origin, id: createdPost, expected: literal }, { timeout: 20_000 })
+  await editor.page.reload()
+  assert(JSON.parse(await categories.inputValue())[0] === literal, 'Valid JSON string changed after save and reload')
+  assert(await editor.page.locator('[data-terrace-json-literal]').count() === 0, 'JSON value was interpreted as markup')
+  assert(!(await editor.page.getByRole('textbox', { name: /^wp review flags$/i }).isEditable()), 'Import review flags became editable')
+
+  stage = 'first-party preference field and preference API'
+  preferencePath = `/api/payload-preferences/terrace-json-${crypto.randomUUID()}`
+  const savedPreference = await editor.page.request.post(`${origin}${preferencePath}`, {
+    headers: { origin }, data: { value: { local: 'preference' } },
+  })
+  assert(savedPreference.ok(), 'Preference API write failed')
+  const preference = await (await editor.page.request.get(`${origin}${preferencePath}`)).json()
+  assert(preference.value?.local === 'preference', 'Preference API read failed')
+  await editor.page.goto(`${origin}/admin/collections/payload-preferences/${preference.id}`)
+  const preferenceField = editor.page.getByRole('textbox', { name: 'Value', exact: true })
+  assert(JSON.parse(await preferenceField.inputValue()).local === 'preference', 'Preferences did not use the local JSON control')
+
   if (webOrigin) {
     stage = 'public website publication and withdrawal'
-    const visitor = await browser.newContext({ javaScriptEnabled: false })
-    contexts.push(visitor)
+    const visitor = await fixtureContext({ javaScriptEnabled: false })
     const publicPage = await visitor.newPage()
     await publicPage.goto(`${webOrigin}/events/`)
     const production = process.env.TERRACE_TEST_PRODUCTION === '1'
@@ -160,6 +235,8 @@ try {
   assert(!(await me(invalid.page)).user, 'Invalid OIDC state accepted')
   stage = 'administrator permissions'
   assert((await adminPage.request.delete(`${origin}/api/events/${createdEvent}`, { headers: { origin } })).ok(), 'Administrator cannot delete content'); createdEvent = undefined
+  assert((await adminPage.request.delete(`${origin}/api/posts/${createdPost}`, { headers: { origin } })).ok(), 'Synthetic JSON draft cleanup failed'); createdPost = undefined
+  assert((await editor.page.request.delete(`${origin}${preferencePath}`, { headers: { origin } })).ok(), 'Synthetic preference cleanup failed'); preferencePath = undefined
   await adminPage.screenshot({ path: '.state/editorial-admin.png', fullPage: true })
   stage = 'live Keycloak session revocation'
   const tokenResponse = await fetch(`${new URL(issuer).origin}/realms/master/protocol/openid-connect/token`, { method: 'POST', body: new URLSearchParams({ client_id: 'admin-cli', grant_type: 'password', username: 'terrace-local-admin', password: credentials.adminPassword }), signal: AbortSignal.timeout(5000) })
@@ -171,7 +248,8 @@ try {
   await keycloak(`users/${editorId}/logout`, 'POST')
   assert(!(await me(editor.page)).user, 'Revoked session remained valid')
   await signOut(adminPage)
-  console.log(`Editorial browser checks passed: ${count} assertions; editor/admin, membership denial, permissions, CSRF, state, revocation and logout.`)
+  assert(externalRequests === 0, 'A browser request attempted to leave the owned loopback fixtures')
+  console.log(`Editorial browser checks passed: ${count} assertions; local JSON editing, preferences, editor/admin, membership denial, permissions, CSRF, state, revocation and logout.`)
 } catch (error) {
   const safeMessage = error instanceof TestFailure ? error.message : 'Browser operation did not complete.'
   console.error(`Editorial browser checks failed at: ${stage}. Raw browser/auth errors suppressed.`)
@@ -179,6 +257,8 @@ try {
   if (stage.startsWith('logout') && adminPage) await adminPage.screenshot({ path: '.state/editorial-failed.png', fullPage: true }).catch(() => undefined)
   process.exitCode = 1
 } finally {
+  if (preferencePath && editorPage) await editorPage.request.delete(`${origin}${preferencePath}`, { headers: { origin } }).catch(() => undefined)
+  if (createdPost && adminPage) await adminPage.request.delete(`${origin}/api/posts/${createdPost}`, { headers: { origin } }).catch(() => undefined)
   if (createdEvent && adminPage) await adminPage.request.delete(`${origin}/api/events/${createdEvent}`, { headers: { origin } }).catch(() => undefined)
   for (const context of contexts) await context.close()
   await browser.close()
