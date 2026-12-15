@@ -197,17 +197,24 @@ try {
   assert(await editor.page.locator('[data-terrace-json-literal]').count() === 0, 'JSON value was interpreted as markup')
   assert(!(await editor.page.getByRole('textbox', { name: /^wp review flags$/i }).isEditable()), 'Import review flags became editable')
 
-  stage = 'first-party preference field and preference API'
+  stage = 'preference API and hidden admin document'
   preferencePath = `/api/payload-preferences/terrace-json-${crypto.randomUUID()}`
   const savedPreference = await editor.page.request.post(`${origin}${preferencePath}`, {
     headers: { origin }, data: { value: { local: 'preference' } },
   })
   assert(savedPreference.ok(), 'Preference API write failed')
   const preference = await (await editor.page.request.get(`${origin}${preferencePath}`)).json()
-  assert(preference.value?.local === 'preference', 'Preference API read failed')
-  await editor.page.goto(`${origin}/admin/collections/payload-preferences/${preference.id}`)
-  const preferenceField = editor.page.getByRole('textbox', { name: 'Value', exact: true })
-  assert(JSON.parse(await preferenceField.inputValue()).local === 'preference', 'Preferences did not use the local JSON control')
+  assert(Number.isInteger(preference.id) && preference.value?.local === 'preference', 'Preference API read failed')
+  const adminPreference = await (await adminPage.request.get(`${origin}${preferencePath}`)).json()
+  assert(adminPreference.value === null, 'Another editorial account could read the editor preference')
+  const hiddenPreference = await editor.page.goto(`${origin}/admin/collections/payload-preferences/${preference.id}`)
+  // Next may stream a not-found boundary after sending HTTP 200.
+  assert([200, 404].includes(hiddenPreference?.status() ?? 0), 'Hidden preference returned an unexpected status')
+  const notFound = editor.page.getByRole('heading', { name: 'This page could not be found.', exact: true })
+  await notFound.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {
+    throw new TestFailure('Hidden preference document did not render the Next not-found boundary')
+  })
+  assert(await editor.page.getByRole('textbox', { name: 'Value', exact: true }).count() === 0, 'Hidden preference exposed an editor')
 
   if (webOrigin) {
     stage = 'public website publication and withdrawal'

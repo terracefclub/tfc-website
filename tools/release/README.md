@@ -284,7 +284,7 @@ copy (0600 in a 0700 directory), checks its JSON summary (counts only, no addres
 and, after a synthetic erasure of its recipient, redacts it, then normal editorial/member SSO, draft/publish/withdrawal and moderation
 browser checks. The editorial browser check blocks requests outside the loopback
 fixtures and verifies keyboard use, literal JSON display, draft validation,
-and preference access in the admin. The final media check uploads synthetic PNGs,
+and preference API ownership and hidden admin access. The final media check uploads synthetic PNGs,
 exercises native image optimization/cache and requests the exact private optimizer URL first with
 an editorial session and then anonymously; either must deny image bytes.
 

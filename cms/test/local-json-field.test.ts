@@ -23,6 +23,7 @@ test('each accessible JSON or code field resolves to the first-party admin contr
   const fields = []
   const adminRequest = { req: { user: { id: 7, collection: 'users', role: 'admin' } } } as unknown as Parameters<Access>[0]
   for (const collection of collections) {
+    if (collection.slug === 'payload-preferences') expect(collection.admin.hidden).toBe(true)
     if (collection.slug === 'payload-kv') {
       expect(collection.admin.hidden).toBe(true)
       for (const operation of ['create', 'read', 'update', 'delete'] as const) {
