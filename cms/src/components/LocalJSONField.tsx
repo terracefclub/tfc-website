@@ -5,7 +5,7 @@ import type { JSONFieldClientComponent, Validate } from 'payload'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { formatJSONInput, guardJSONForm, parseJSONInput } from './local-json-state'
 
-const invalidMessage = 'Enter valid JSON before saving.'
+const invalidMessage = 'Enter valid JSON before saving. Put integers outside JavaScript’s safe range in quotes.'
 type Draft = { text: string; formText: string; document: string; invalid: boolean }
 
 export const LocalJSONField: JSONFieldClientComponent = ({ field, path: pathFromProps, readOnly, validate }) => {

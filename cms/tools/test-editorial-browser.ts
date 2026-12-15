@@ -98,6 +98,8 @@ async function signOut(page: Page) {
   }
   await page.waitForURL((url) => url.origin === origin && url.pathname === '/admin/login')
   assert(!(await me(page)).user, 'Logout retained editorial access')
+  assert(!(await page.context().cookies(origin)).some(cookie => cookie.name.startsWith('terrace_cms_')), 'Logout kept an editorial cookie')
+  assert((await page.request.get(`${origin}/api/users?limit=1`)).status() === 403, 'Signed-out browser retained access to Users')
 }
 let createdEvent: number | undefined
 let createdPost: number | undefined
@@ -166,6 +168,7 @@ try {
   await categories.fill('["incomplete"')
   assert(await editor.page.getByRole('alert').filter({ hasText: 'Enter valid JSON before saving.' }).isVisible(), 'Malformed JSON did not show a clear error')
   assert(await categories.getAttribute('aria-invalid') === 'true', 'Malformed JSON was not marked invalid')
+  assert(await categories.isEditable(), 'Malformed JSON made its correction control read-only')
   const writtenDespiteError = editor.page.waitForRequest(request =>
     request.method() === 'PATCH' && new URL(request.url()).pathname === `/api/posts/${createdPost}`,
   { timeout: 1000 }).then(() => true, (error: unknown) => {
@@ -177,6 +180,8 @@ try {
   assert(!await writtenDespiteError, 'Save Draft submitted with malformed JSON')
   const unchanged = await (await editor.page.request.get(`${origin}/api/posts/${createdPost}?draft=true`)).json()
   assert(unchanged.categories?.[0] === 'original' && unchanged.tags?.[0] !== 'changed', 'Malformed edit saved stale form values')
+  await categories.fill('[9007199254740993]')
+  assert(await categories.getAttribute('aria-invalid') === 'true', 'An unsafe integer was accepted without quotes')
   const literal = '<em data-terrace-json-literal>Plain text</em>'
   await categories.fill(JSON.stringify([literal]))
   assert(await categories.getAttribute('aria-invalid') === 'false', 'Corrected JSON stayed invalid')
@@ -210,6 +215,14 @@ try {
     const publicPage = await visitor.newPage()
     await publicPage.goto(`${webOrigin}/events/`)
     const production = process.env.TERRACE_TEST_PRODUCTION === '1'
+    if (production) {
+      const crossSite = await publicPage.request.post(`${webOrigin}/apply/`, {
+        headers: { origin: 'https://attacker.invalid' },
+        form: { name: 'Synthetic cross-site proof' },
+        maxRedirects: 0,
+      })
+      assert(crossSite.status() === 403, 'Production website accepted a cross-origin form submission')
+    }
     if (production) assert(await publicPage.getByRole('button', { name: 'View published site', exact: true }).count() === 0, 'Production exposed local preview controls')
     else await publicPage.getByRole('button', { name: 'View published site', exact: true }).click()
     assert((await publicPage.request.get(`${webOrigin}/events/${event.slug}/`)).status() === 404, 'Website exposed draft')
@@ -238,6 +251,9 @@ try {
   assert((await adminPage.request.delete(`${origin}/api/posts/${createdPost}`, { headers: { origin } })).ok(), 'Synthetic JSON draft cleanup failed'); createdPost = undefined
   assert((await editor.page.request.delete(`${origin}${preferencePath}`, { headers: { origin } })).ok(), 'Synthetic preference cleanup failed'); preferencePath = undefined
   await adminPage.screenshot({ path: '.state/editorial-admin.png', fullPage: true })
+  await signOut(adminPage)
+  const editorAfterAdminLogout = await me(editor.page)
+  assert(editorAfterAdminLogout.user?.id === first.user.id && editorAfterAdminLogout.user?.role === 'editor', 'Administrator logout changed the independent editor session')
   stage = 'live Keycloak session revocation'
   const tokenResponse = await fetch(`${new URL(issuer).origin}/realms/master/protocol/openid-connect/token`, { method: 'POST', body: new URLSearchParams({ client_id: 'admin-cli', grant_type: 'password', username: 'terrace-local-admin', password: credentials.adminPassword }), signal: AbortSignal.timeout(5000) })
   if (!tokenResponse.ok) throw new Error('Fixture token failed')
@@ -247,7 +263,6 @@ try {
   if (!editorId) throw new Error('Fixture user missing')
   await keycloak(`users/${editorId}/logout`, 'POST')
   assert(!(await me(editor.page)).user, 'Revoked session remained valid')
-  await signOut(adminPage)
   assert(externalRequests === 0, 'A browser request attempted to leave the owned loopback fixtures')
   console.log(`Editorial browser checks passed: ${count} assertions; local JSON editing, preferences, editor/admin, membership denial, permissions, CSRF, state, revocation and logout.`)
 } catch (error) {

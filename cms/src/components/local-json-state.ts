@@ -44,8 +44,10 @@ export function guardJSONForm(
 export function parseJSONInput(text: string): { value: unknown } | undefined {
   try {
     return { value: text === '' ? null : JSON.parse(text, (_key, value: unknown) => {
-      // JSON.stringify would otherwise silently turn an overflowing number into null.
-      if (typeof value === 'number' && !Number.isFinite(value)) throw new RangeError()
+      // Payload stores JavaScript numbers. Refuse overflow and integers that cannot be stored safely.
+      if (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))) {
+        throw new RangeError()
+      }
       return value
     }) }
   } catch {

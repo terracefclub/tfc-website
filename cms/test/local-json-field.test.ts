@@ -75,10 +75,10 @@ test('read-only JSON remains keyboard-focusable and React renders markup-like va
 })
 
 test('valid editor text keeps JSON types and malformed text never enters form data', () => {
-  for (const value of [null, false, 0, '', 'null', ['<em>literal</em>'], { nested: ['text', null] }]) {
+  for (const value of [null, false, 0, Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER, 1.25, '', 'null', '9007199254740993', ['<em>literal</em>'], { nested: ['text', null] }]) {
     expect(parseJSONInput(formatJSONInput(value))).toEqual({ value })
   }
-  for (const text of [' ', '[', '{value: 5}', '1e400', '{"number": -1e400}']) {
+  for (const text of [' ', '[', '{value: 5}', '1e400', '{"number": -1e400}', '9007199254740992', '[9007199254740993]', '{"number":-9007199254740993}']) {
     expect(parseJSONInput(text)).toBeUndefined()
   }
 })
