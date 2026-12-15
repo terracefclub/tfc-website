@@ -22,12 +22,15 @@ export function validateRuntime(runtime: Runtime) {
 }
 
 // Copy only an explicit build output or production-dependency tree. Never walk a checkout root.
-export function copyTree(source: string, destination: string, forbiddenValues: readonly string[] = []) {
+export function copyTree(source: string, destination: string, forbiddenValues: readonly string[] = [], component?: Component) {
   const root = realpathSync(source)
   const ancestors = new Set<string>()
   function copy(from: string, to: string) {
     const name = relative(root, from).split(sep).join('/')
     if (forbidden(name)) fail('private path')
+    // CMS migrations are prebuilt, and schema generation and development schema push are source-only.
+    // Filter the merged server and operator traces at staging, including nested esbuild installs.
+    if (component === 'cms' && /(?:^|\/)node_modules\/(?:esbuild|@esbuild)(?:\/|$)/.test(name)) return
     const entry = lstatSync(from)
     if (entry.isSymbolicLink()) {
       const target = realpathSync(from)
@@ -111,7 +114,7 @@ export function stageRelease(options: {
     writeFileSync(join(destination, 'package.json'), '{"type":"module"}\n')
   } else {
     if (!existsSync(join(input, 'server.js')) || cmsOperatorEntries.some(kind => !existsSync(join(input, `${kind}.mjs`))) || !options.staticAssets) fail()
-    copyTree(input, destination, options.forbiddenValues)
+    copyTree(input, destination, options.forbiddenValues, component)
     copyTree(options.staticAssets, join(destination, '.next/static'), options.forbiddenValues)
     if (options.publicAssets && existsSync(options.publicAssets)) copyTree(options.publicAssets, join(destination, 'public'), options.forbiddenValues)
     mkdirSync(join(destination, '.next/cache'), { recursive: true, mode: 0o755 })

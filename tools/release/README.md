@@ -48,6 +48,9 @@ direnv exec cms bun tools/release/pack.ts cms /absolute/private/output
 The separately bundled CMS migrator, lifecycle sweep and operator tools get their own dependency
 trace using the tracer bundled with pinned Next; application code/migrations stay
 bundled and only traced dependency files supplement the request-server output.
+CMS staging omits `esbuild` and the `@esbuild` native compiler packages from both
+traces. The bundled operator commands run precompiled migrations and CMS schema
+push is disabled. Source-based migration generation keeps its build dependencies.
 
 CI publishes only these secret-free artifacts, with seven-day retention. It
 runs the extracted CMS migrator against a separate empty database twice, verifies
