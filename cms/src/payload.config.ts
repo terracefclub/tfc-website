@@ -32,9 +32,15 @@ export default buildConfig({
   serverURL: origin,
   // Defense in depth: nothing here uses GraphQL, and the REST routes carry the access rules we test.
   graphQL: { disable: true },
-  admin: { user: Users.slug, importMap: { baseDir: path.resolve(dirname) }, components: {
-    beforeLogin: ['/components/EditorialLogin#EditorialLogin'], logout: { Button: '/components/EditorialLogin#EditorialLogout' },
-  } },
+  admin: {
+    user: Users.slug,
+    // Use Payload's built-in avatar so the admin never sends an email hash to Gravatar.
+    avatar: 'default',
+    importMap: { baseDir: path.resolve(dirname) },
+    components: {
+      beforeLogin: ['/components/EditorialLogin#EditorialLogin'], logout: { Button: '/components/EditorialLogin#EditorialLogout' },
+    },
+  },
   endpoints: [...editorialEndpoints, ...lifecycleEndpoints],
   editor: lexicalEditor(),
   db: postgresAdapter({ pool: { connectionString: process.env.DATABASE_URI }, push: false }),
