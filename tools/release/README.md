@@ -282,8 +282,10 @@ migrator against the empty database and repeats it with an unchanged
 ledger, then runs the extracted `bin/sweep` to write a synthetic pending outbox
 copy (0600 in a 0700 directory), checks its JSON summary (counts only, no address)
 and, after a synthetic erasure of its recipient, redacts it, then normal editorial/member SSO, draft/publish/withdrawal and moderation
-browser checks. The final media check uploads synthetic PNGs, exercises native
-image optimization/cache and requests the exact private optimizer URL first with
+browser checks. The editorial browser check blocks requests outside the loopback
+fixtures and verifies keyboard use, literal JSON display, draft validation,
+and preference API ownership and hidden admin access. The final media check uploads synthetic PNGs,
+exercises native image optimization/cache and requests the exact private optimizer URL first with
 an editorial session and then anonymously; either must deny image bytes.
 
 All runtime/provider/browser logs remain in owner-only `release-proof-*/proof.log`

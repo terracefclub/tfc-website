@@ -1,4 +1,4 @@
-import { chromium, type BrowserContext, type Page } from 'playwright'
+import { chromium, type BrowserContext, type BrowserContextOptions, type Page } from 'playwright'
 import { localFixtureCredentials } from './local-fixtures'
 
 const origin = process.env.CMS_ORIGIN || 'http://127.0.0.1:3040'
@@ -17,9 +17,23 @@ let stage = 'start', count = 0
 class TestFailure extends Error {}
 const assert = (condition: unknown, message: string) => { if (!condition) throw new TestFailure(message); count++ }
 const contexts: BrowserContext[] = []
-async function signIn(username: string, password: string, tamperState = false) {
-  const context = await browser.newContext()
+const fixtureOrigins = new Set([origin, issuer, ...(webOrigin ? [webOrigin] : [])].map(value => new URL(value).origin))
+const isFixtureURL = (url: URL) => fixtureOrigins.has(url.origin) || url.protocol === 'data:'
+let externalRequests = 0
+async function fixtureContext(options: BrowserContextOptions = {}) {
+  const context = await browser.newContext({ ...options, serviceWorkers: 'block' })
   contexts.push(context)
+  context.on('request', request => {
+    if (!isFixtureURL(new URL(request.url()))) externalRequests++
+  })
+  await context.route('**/*', async route => {
+    if (isFixtureURL(new URL(route.request().url()))) await route.continue()
+    else await route.abort('blockedbyclient')
+  })
+  return context
+}
+async function signIn(username: string, password: string, tamperState = false) {
+  const context = await fixtureContext()
   const page = await context.newPage()
   page.on('pageerror', (error) => console.error(`CMS client exception: ${['TypeError', 'ReferenceError', 'SyntaxError', 'Error'].includes(error.name) ? error.name : 'unclassified'}.`))
   page.on('response', (response) => {
@@ -84,8 +98,13 @@ async function signOut(page: Page) {
   }
   await page.waitForURL((url) => url.origin === origin && url.pathname === '/admin/login')
   assert(!(await me(page)).user, 'Logout retained editorial access')
+  assert(!(await page.context().cookies(origin)).some(cookie => cookie.name.startsWith('terrace_cms_')), 'Logout kept an editorial cookie')
+  assert((await page.request.get(`${origin}/api/users?limit=1`)).status() === 403, 'Signed-out browser retained access to Users')
 }
 let createdEvent: number | undefined
+let createdPost: number | undefined
+let preferencePath: string | undefined
+let editorPage: Page | undefined
 let adminPage: Page | undefined
 try {
   stage = 'administrator sign-in'
@@ -93,6 +112,7 @@ try {
   assert((await me(adminPage)).user?.role === 'admin', 'Administrator mapping failed')
   stage = 'editor sign-in and immutable account'
   const editor = await signIn('local-editorial-editor', credentials.editorialEditorPassword)
+  editorPage = editor.page
   const first = await me(editor.page)
   assert(first.user?.collection === 'users' && first.user?.role === 'editor', 'Editor login denied')
   assert(!first.token && !first.user.identityKey, 'Private identity data exposed')
@@ -128,13 +148,88 @@ try {
   }, { origin, id: createdEvent }, { timeout: 20_000 })
   const saved = await editor.page.request.get(`${origin}/api/events/${createdEvent}?draft=true`)
   assert((await saved.json()).title === 'Edited from the Terrace dashboard', 'Draft UI changes did not persist')
+
+  stage = 'first-party JSON fields, keyboard and draft validation'
+  const post = await editor.page.request.post(`${origin}/api/posts?draft=true`, {
+    headers: { origin },
+    data: { slug: `json-browser-${crypto.randomUUID()}`, title: 'Synthetic JSON browser test', categories: ['original'] },
+  })
+  assert(post.ok(), 'Unable to create synthetic JSON draft')
+  createdPost = (await post.json()).doc.id
+  await editor.page.goto(`${origin}/admin/collections/posts/${createdPost}`)
+  const categories = editor.page.getByRole('textbox', { name: 'Categories', exact: true })
+  const tags = editor.page.getByRole('textbox', { name: 'Tags', exact: true })
+  const saveDraft = editor.page.getByRole('button', { name: /^save draft$/i })
+  await categories.focus()
+  assert(await categories.evaluate(input => input === input.ownerDocument.activeElement), 'JSON label did not identify a keyboard-focusable control')
+  await editor.page.keyboard.press('Tab')
+  assert(!(await categories.evaluate(input => input === input.ownerDocument.activeElement)), 'JSON control trapped keyboard focus')
+  await tags.fill('["changed"]')
+  await categories.fill('["incomplete"')
+  assert(await editor.page.getByRole('alert').filter({ hasText: 'Enter valid JSON before saving.' }).isVisible(), 'Malformed JSON did not show a clear error')
+  assert(await categories.getAttribute('aria-invalid') === 'true', 'Malformed JSON was not marked invalid')
+  assert(await categories.isEditable(), 'Malformed JSON made its correction control read-only')
+  const writtenDespiteError = editor.page.waitForRequest(request =>
+    request.method() === 'PATCH' && new URL(request.url()).pathname === `/api/posts/${createdPost}`,
+  { timeout: 1000 }).then(() => true, (error: unknown) => {
+    if (error instanceof Error && error.name === 'TimeoutError') return false
+    throw error
+  })
+  if (await saveDraft.isEnabled()) await saveDraft.click()
+  await editor.page.keyboard.press('Control+s')
+  assert(!await writtenDespiteError, 'Save Draft submitted with malformed JSON')
+  const unchanged = await (await editor.page.request.get(`${origin}/api/posts/${createdPost}?draft=true`)).json()
+  assert(unchanged.categories?.[0] === 'original' && unchanged.tags?.[0] !== 'changed', 'Malformed edit saved stale form values')
+  await categories.fill('[9007199254740993]')
+  assert(await categories.getAttribute('aria-invalid') === 'true', 'An unsafe integer was accepted without quotes')
+  const literal = '<em data-terrace-json-literal>Plain text</em>'
+  await categories.fill(JSON.stringify([literal]))
+  assert(await categories.getAttribute('aria-invalid') === 'false', 'Corrected JSON stayed invalid')
+  await saveDraft.click()
+  await editor.page.waitForFunction(async ({ currentOrigin, id, expected }) => {
+    const response = await fetch(`${currentOrigin}/api/posts/${id}?draft=true`)
+    if (!response.ok) return false
+    const data = await response.json()
+    return data.categories?.[0] === expected && data.tags?.[0] === 'changed'
+  }, { currentOrigin: origin, id: createdPost, expected: literal }, { timeout: 20_000 })
+  await editor.page.reload()
+  assert(JSON.parse(await categories.inputValue())[0] === literal, 'Valid JSON string changed after save and reload')
+  assert(await editor.page.locator('[data-terrace-json-literal]').count() === 0, 'JSON value was interpreted as markup')
+  assert(!(await editor.page.getByRole('textbox', { name: /^wp review flags$/i }).isEditable()), 'Import review flags became editable')
+
+  stage = 'preference API and hidden admin document'
+  preferencePath = `/api/payload-preferences/terrace-json-${crypto.randomUUID()}`
+  const savedPreference = await editor.page.request.post(`${origin}${preferencePath}`, {
+    headers: { origin }, data: { value: { local: 'preference' } },
+  })
+  assert(savedPreference.ok(), 'Preference API write failed')
+  const preference = await (await editor.page.request.get(`${origin}${preferencePath}`)).json()
+  assert(Number.isInteger(preference.id) && preference.value?.local === 'preference', 'Preference API read failed')
+  const adminPreference = await (await adminPage.request.get(`${origin}${preferencePath}`)).json()
+  assert(adminPreference.value === null, 'Another editorial account could read the editor preference')
+  const hiddenPreference = await editor.page.goto(`${origin}/admin/collections/payload-preferences/${preference.id}`)
+  // Next may stream a not-found boundary after sending HTTP 200.
+  assert([200, 404].includes(hiddenPreference?.status() ?? 0), 'Hidden preference returned an unexpected status')
+  const notFound = editor.page.getByRole('heading', { name: 'This page could not be found.', exact: true })
+  await notFound.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {
+    throw new TestFailure('Hidden preference document did not render the Next not-found boundary')
+  })
+  assert(await editor.page.getByRole('textbox', { name: 'Value', exact: true }).count() === 0, 'Hidden preference exposed an editor')
+
   if (webOrigin) {
     stage = 'public website publication and withdrawal'
-    const visitor = await browser.newContext({ javaScriptEnabled: false })
-    contexts.push(visitor)
+    const visitor = await fixtureContext({ javaScriptEnabled: false })
     const publicPage = await visitor.newPage()
     await publicPage.goto(`${webOrigin}/events/`)
     const production = process.env.TERRACE_TEST_PRODUCTION === '1'
+    if (production) {
+      const crossSite = await publicPage.request.post(`${webOrigin}/apply/`, {
+        headers: { origin: 'https://attacker.invalid' },
+        form: { name: 'Synthetic cross-site proof' },
+        maxRedirects: 0,
+      })
+      assert(crossSite.status() === 403, 'Production website accepted a cross-origin form submission')
+    }
     if (production) assert(await publicPage.getByRole('button', { name: 'View published site', exact: true }).count() === 0, 'Production exposed local preview controls')
     else await publicPage.getByRole('button', { name: 'View published site', exact: true }).click()
     assert((await publicPage.request.get(`${webOrigin}/events/${event.slug}/`)).status() === 404, 'Website exposed draft')
@@ -160,7 +255,12 @@ try {
   assert(!(await me(invalid.page)).user, 'Invalid OIDC state accepted')
   stage = 'administrator permissions'
   assert((await adminPage.request.delete(`${origin}/api/events/${createdEvent}`, { headers: { origin } })).ok(), 'Administrator cannot delete content'); createdEvent = undefined
+  assert((await adminPage.request.delete(`${origin}/api/posts/${createdPost}`, { headers: { origin } })).ok(), 'Synthetic JSON draft cleanup failed'); createdPost = undefined
+  assert((await editor.page.request.delete(`${origin}${preferencePath}`, { headers: { origin } })).ok(), 'Synthetic preference cleanup failed'); preferencePath = undefined
   await adminPage.screenshot({ path: '.state/editorial-admin.png', fullPage: true })
+  await signOut(adminPage)
+  const editorAfterAdminLogout = await me(editor.page)
+  assert(editorAfterAdminLogout.user?.id === first.user.id && editorAfterAdminLogout.user?.role === 'editor', 'Administrator logout changed the independent editor session')
   stage = 'live Keycloak session revocation'
   const tokenResponse = await fetch(`${new URL(issuer).origin}/realms/master/protocol/openid-connect/token`, { method: 'POST', body: new URLSearchParams({ client_id: 'admin-cli', grant_type: 'password', username: 'terrace-local-admin', password: credentials.adminPassword }), signal: AbortSignal.timeout(5000) })
   if (!tokenResponse.ok) throw new Error('Fixture token failed')
@@ -170,8 +270,8 @@ try {
   if (!editorId) throw new Error('Fixture user missing')
   await keycloak(`users/${editorId}/logout`, 'POST')
   assert(!(await me(editor.page)).user, 'Revoked session remained valid')
-  await signOut(adminPage)
-  console.log(`Editorial browser checks passed: ${count} assertions; editor/admin, membership denial, permissions, CSRF, state, revocation and logout.`)
+  assert(externalRequests === 0, 'A browser request attempted to leave the owned loopback fixtures')
+  console.log(`Editorial browser checks passed: ${count} assertions; local JSON editing, preferences, editor/admin, membership denial, permissions, CSRF, state, revocation and logout.`)
 } catch (error) {
   const safeMessage = error instanceof TestFailure ? error.message : 'Browser operation did not complete.'
   console.error(`Editorial browser checks failed at: ${stage}. Raw browser/auth errors suppressed.`)
@@ -179,6 +279,8 @@ try {
   if (stage.startsWith('logout') && adminPage) await adminPage.screenshot({ path: '.state/editorial-failed.png', fullPage: true }).catch(() => undefined)
   process.exitCode = 1
 } finally {
+  if (preferencePath && editorPage) await editorPage.request.delete(`${origin}${preferencePath}`, { headers: { origin } }).catch(() => undefined)
+  if (createdPost && adminPage) await adminPage.request.delete(`${origin}/api/posts/${createdPost}`, { headers: { origin } }).catch(() => undefined)
   if (createdEvent && adminPage) await adminPage.request.delete(`${origin}/api/events/${createdEvent}`, { headers: { origin } }).catch(() => undefined)
   for (const context of contexts) await context.close()
   await browser.close()
