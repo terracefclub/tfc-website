@@ -1,4 +1,4 @@
-import { env } from '$env/dynamic/private';
+import * as env from '$app/env/private';
 import { donationConfig } from '$lib/server/donations';
 import type { RequestHandler } from './$types';
 

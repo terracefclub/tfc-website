@@ -1,4 +1,4 @@
-import { env } from '$env/dynamic/private';
+import * as env from '$app/env/private';
 import { fixtureContent, getEvent } from '$lib/content';
 import { ContentUnavailable, createPayloadClient, type ContentDocument, type ContentPage, type PostView } from './payload';
 import { error } from '@sveltejs/kit';
