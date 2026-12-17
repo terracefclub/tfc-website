@@ -1,4 +1,4 @@
-import { env } from '$env/dynamic/private';
+import * as env from '$app/env/private';
 import { mediaOriginOf, renderBody } from '$lib/render-body';
 import { contentMode } from './content';
 import { sharedRedirectResolver } from './redirects';
