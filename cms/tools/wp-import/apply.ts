@@ -2,9 +2,13 @@
 // Payload's local API. The plan is produced by web/tools/wp-import and re-validated here.
 // Every write happens in its own database transaction together with its journal row, so a
 // crash can never leave a created document without the record `rollback` needs.
+import { existsSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 import { sql } from '@payloadcms/db-postgres'
 import { commitTransaction, createLocalReq, initTransaction, killTransaction, type Payload, type PayloadRequest } from 'payload'
 import { collections, dataFields, destinationFor, hashOf, refFields, validatePlan, wpFields, type Plan, type PlanCollection, type PlanDoc } from '../../../web/tools/wp-import/plan-schema'
+import { mediaDirectory } from '../../src/media-directory'
 
 export type Doc = Record<string, any> & { id: string | number }
 type Counts = { created: number; updated: number; skipped: number; failed: number }
@@ -51,7 +55,7 @@ const redirectHash = (doc: Doc) => hashOf(snapshot(redirectKeys, doc))
 
 // --- request/transaction helpers ---------------------------------------------------------------
 
-async function inTransaction<T>(payload: Payload, work: (req: PayloadRequest) => Promise<T>): Promise<T> {
+export async function inTransaction<T>(payload: Payload, work: (req: PayloadRequest) => Promise<T>): Promise<T> {
   const req = await createLocalReq({}, payload)
   await initTransaction(req)
   try {
@@ -76,7 +80,7 @@ export const executor = (payload: Payload, req?: PayloadRequest): Executor => {
  * concurrent takeover (rollback) holds the same row lock, so the write either completes before the takeover's snapshot
  * or is refused here. The row-level UPDATE re-checks `status` after waiting, so a taken-over run can never be written to.
  */
-async function claimRun(payload: Payload, req: PayloadRequest, runId: string) {
+export async function claimRun(payload: Payload, req: PayloadRequest, runId: string) {
   const result = await executor(payload, req).execute(sql`UPDATE wp_import_runs SET updated_at = now() WHERE run_id = ${runId} AND status = 'running' RETURNING id`)
   if (!result.rows.length) throw new Error('run-no-longer-running')
 }
@@ -89,11 +93,11 @@ async function stampVersionHash(payload: Payload, req: PayloadRequest, collectio
 }
 
 /** Newest saved state, including draft-only saves an editor made after the import (the main row is not touched by those). */
-async function latestOf(payload: Payload, collection: string, id: string | number, req?: PayloadRequest): Promise<Doc | undefined> {
+export async function latestOf(payload: Payload, collection: string, id: string | number, req?: PayloadRequest): Promise<Doc | undefined> {
   try { return await payload.findByID({ collection: collection as any, id, depth: 0, draft: true, overrideAccess: true, ...(req ? { req } : {}) }) as Doc } catch { return undefined }
 }
 
-async function byWpId(payload: Payload, collection: string, wpId: number): Promise<Doc | undefined> {
+export async function byWpId(payload: Payload, collection: string, wpId: number): Promise<Doc | undefined> {
   const found = await payload.find({ collection: collection as any, where: { wpId: { equals: wpId } }, limit: 2, depth: 0, pagination: false, overrideAccess: true })
   if (found.docs.length > 1) throw new Error('duplicate-wp-id')
   return found.docs[0] as Doc | undefined
@@ -207,7 +211,7 @@ async function execute(payload: Payload, plan: Plan, options: ApplyOptions, writ
 }
 
 /** Error text never leaves the tool: only a short fixed code derived from the error. */
-function reasonOf(error: unknown): string {
+export function reasonOf(error: unknown): string {
   const message = error instanceof Error ? error.message : ''
   if (/^[a-z][a-z0-9-]{2,60}$/.test(message)) return message
   return 'write-rejected'
@@ -377,7 +381,7 @@ export async function publishExisting(payload: Payload, input: unknown, options:
 
 // --- rollback ----------------------------------------------------------------------------------
 
-type JournalRow = { id: string | number; sequence: number; collection: string; docId: string; wpId: number; action: 'created' | 'updated'; preImage: any; postHash: string; createdAt: string }
+export type JournalRow = { id: string | number; sequence: number; collection: string; docId: string; wpId: number; action: 'created' | 'updated'; preImage: any; postHash: string; createdAt: string }
 
 export type RollbackOptions = {
   discardEdits?: boolean
@@ -402,6 +406,7 @@ export async function rollback(payload: Payload, runId: string, options: Rollbac
   const result: RollbackResult = { ok: false, runId, refusals: [], deleted: 0, restored: 0, alreadyGone: 0 }
   const refuse = (collection: string, reason: string) => { result.refusals.push({ collection, reason }) }
   const now = options.now ?? (() => new Date())
+  const attached: string[] = []
   try {
     await inTransaction(payload, async req => {
       // Lock the run row for the rest of the transaction and read it as of now.
@@ -427,6 +432,14 @@ export async function rollback(payload: Payload, runId: string, options: Rollbac
         const doc = await latestOf(payload, row.collection, row.docId, req)
         current.set(`${row.collection}:${row.docId}`, doc)
         if (!doc) continue
+        if (row.preImage?.attach === true) {
+          // Checks the managed-field hash does not cover. Public media may be referenced by published pages: never strip it.
+          if (doc.public === true) refuse(label, 'media-made-public')
+          const { filename, filesize } = row.preImage.attached
+          if ((doc.filename !== filename || doc.filesize !== filesize) && !options.discardEdits) refuse(label, 'edited-since-import')
+          // Also catches a wrong CMS_MEDIA_DIR, which would otherwise leave the files behind silently.
+          else if (doc.filename && !existsSync(join(mediaDirectory(), basename(String(doc.filename))))) refuse(label, 'media-file-not-found')
+        }
         // A redirect row follows its document's publication state (an editor publishing or unpublishing it flips `active` inside the
         // same transaction, see src/collections/redirect-sync.ts), so that flip alone is not an edit.
         const hashes = row.collection === 'redirects' ? [true, false].map(active => redirectHash({ ...doc, active })) : [appliedHash(row.collection as PlanCollection, doc)]
@@ -458,6 +471,12 @@ export async function rollback(payload: Payload, runId: string, options: Rollbac
         if (row.action === 'created') {
           await payload.delete({ collection: row.collection as any, id: row.docId, overrideAccess: true, req })
           result.deleted++
+        } else if (row.preImage?.attach === true) {
+          // `attach-media`: the record goes back to being a reference without a file.
+          const stored = doc.filename as string | undefined
+          await payload.db.updateOne({ collection: 'media', id: row.docId, req, returning: false, data: { filename: null, filesize: null, url: null, thumbnailURL: null, focalX: null, focalY: null, ...row.preImage.data, wpAppliedHash: row.preImage.wpAppliedHash, wpImportRun: row.preImage.wpImportRun } } as any)
+          if (stored) attached.push(stored)
+          result.restored++
         } else if (row.preImage?.publish === true) {
           // A `publish` row: undo only the publication (the document goes back to the status it had); its redirect rows follow through the hook.
           await payload.update({ collection: row.collection as any, id: row.docId, overrideAccess: true, req, depth: 0, data: { _status: row.preImage.statusBefore ?? 'draft' } })
@@ -483,6 +502,10 @@ export async function rollback(payload: Payload, runId: string, options: Rollbac
   } catch (error) {
     if (!(error instanceof Refused)) refuse('rollback', 'rolled-back-transaction-failed')
     result.deleted = 0; result.restored = 0; result.alreadyGone = 0
+  }
+  // Only after the commit. A file that cannot be removed is reported; the records are already references again.
+  if (result.ok) for (const name of attached) {
+    try { await rm(join(mediaDirectory(), basename(name)), { force: true }) } catch { result.ok = false; refuse('media', 'file-removal-failed') }
   }
   return result
 }

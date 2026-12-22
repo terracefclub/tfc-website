@@ -298,8 +298,9 @@ removed. Verified locally: `migrate`, `migrate:down`, `migrate` again, and a sec
 
 ## What the Kinsta ZIP adds
 
-Not yet supplied. When it arrives, first run `web/tools/kinsta-backup-preflight.py` (see the parity plan), then extend
-this job; the typed hooks are in `web/tools/wp-import/zip-hooks.ts` and report as `todo-kinsta-zip`.
+Not yet supplied. When it arrives, first run `web/tools/kinsta-backup-preflight.py` (see the parity plan), then
+[bring over the media originals](#media-originals-from-the-zip). Menus, plugin settings and upload-link rewriting are
+still not built; the typed hooks are in `web/tools/wp-import/zip-hooks.ts` and report as `todo-kinsta-zip`.
 
 | ZIP content | Adds | Hook / where it plugs in |
 | --- | --- | --- |
@@ -309,6 +310,37 @@ this job; the typed hooks are in `web/tools/wp-import/zip-hooks.ts` and report a
 | SQL dump, plugin options | Divi, The Events Calendar, Yoast, redirect-plugin and Gravity Forms settings (site-wide settings not in the WXR); real redirect rules to merge with this map. | `DatabaseTableProvider.pluginOption(name)` with an allowlist; secrets must never be persisted. |
 | SQL dump, `wp_users`/`wp_usermeta`, entries | Not imported: no WordPress accounts become users, and Gravity Forms entries stay excluded. | none by design |
 | Kinsta redirects, Nginx and DNS | **Not in the ZIP** (provider settings). Export separately; see the parity plan. | out of scope for the job |
+
+## Media originals from the ZIP
+
+Tested with a synthetic ZIP only (`web/tests/test_kinsta_media_extract.py`, `cms/test/wp-import-media.test.ts`);
+never run on a real Kinsta export. The order is: preflight, plan from the WXR, `apply`, extract, attach. All paths are
+absolute, in private `0700` directories outside every Git checkout.
+
+```sh
+# From the repository root. Copies only uploads the plan references; prints counts.
+python3 -B web/tools/kinsta-media-extract.py /private/kinsta.zip /private/plan.json /private/media
+
+# Against the CMS that already has the plan applied: preview, then attach.
+cd cms
+direnv exec . tools/with-local bun tools/wp-import.ts attach-media --plan /private/plan.json --media /private/media --dry-run
+direnv exec . tools/with-local bun tools/wp-import.ts attach-media --plan /private/plan.json --media /private/media --report /private/media-report.json
+# Undo: records become references again and their files are removed.
+direnv exec . tools/with-local bun tools/wp-import.ts rollback --run RUN_ID
+```
+
+On a host the same command is `bin/wp-import attach-media ...` ([host use](#running-the-applier-on-a-host)); it needs
+`--confirm-production` on a production target, the CMS media directory writable, and the extracted directory owned by
+the CMS account. Extraction runs on the operator's machine; copy the directory to the host, not the ZIP.
+
+- Copied: JPEG, PNG, WebP and PDF up to 10 MiB whose bytes match their type. The manifest records every skipped
+  attachment with a reason (`not-in-archive`, `type-not-allowed`, `empty-or-too-large`, ...).
+- Never copied: the SQL dump, plugins, themes, configuration, and anything under a Gravity Forms upload directory.
+  Form entries and their uploaded files stay excluded.
+- Attached files stay private. A record an editor changed, or that already has a file, is left alone.
+- Not done: documents flagged `media-bytes-pending` stay drafts until an editor makes the media public and publishes
+  them; upload links in bodies are not rewritten; unreferenced uploads and resized derivatives are not imported.
+- Roll back the attach run before rolling back the apply run that created the records.
 
 ## Limits and open items
 
