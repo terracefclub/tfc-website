@@ -18,13 +18,13 @@ export type RunReport = {
   schemaVersion: 1; kind: 'wp-import-run-report'; mode: 'dry-run' | 'apply'; runId: string | null; source: { sha256: string }; planSha256: string; publish: boolean
   counts: Counts & { byCollection: Record<string, Counts>; redirects: Counts }; publishedThisRun: number; notes: string[]; documents: DocOutcome[]; redirects: RedirectOutcome[]; unmapped: Plan['unmapped']; writes: boolean
 }
-export type RollbackResult = { ok: boolean; runId: string; refusals: { collection: string; reason: string }[]; deleted: number; restored: number; alreadyGone: number }
+export type RollbackResult = { ok: boolean; runId: string; refusals: { collection: string; reason: string; file?: string }[]; deleted: number; restored: number; alreadyGone: number }
 /** `hooks` is a test seam for injecting failures; production callers leave it unset. */
 export type ApplyOptions = { publish?: boolean; runId?: string; overwriteEdited?: boolean; now?: () => Date; hooks?: { afterDocument?: (index: number) => void | Promise<void>; afterClaim?: (index: number) => void | Promise<void> } }
 
-const managedKeys = (collection: PlanCollection) => [...dataFields[collection], ...refFields[collection], ...wpFields]
+export const managedKeys = (collection: PlanCollection) => [...dataFields[collection], ...refFields[collection], ...wpFields]
 const redirectKeys = ['sourcePath', 'destinationUrl', 'statusCode', 'active']
-const runIdPattern = /^[a-z0-9][a-z0-9-]{7,63}$/
+export const runIdPattern = /^[a-z0-9][a-z0-9-]{7,63}$/
 
 export function newRunId(now = new Date()): string {
   const stamp = now.toISOString().replace(/[-:T]/g, '').slice(0, 14)
@@ -34,7 +34,7 @@ export function newRunId(now = new Date()): string {
 // --- normalization: one place that decides how a stored document is compared and hashed --------
 
 const empty = (value: unknown) => value === null || value === undefined || value === '' || Array.isArray(value) && value.length === 0
-function normalizeValue(value: unknown): unknown {
+export function normalizeValue(value: unknown): unknown {
   if (empty(value)) return undefined
   if (value instanceof Date) return value.toISOString()
   if (typeof value === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value)) return new Date(value).toISOString()
@@ -87,7 +87,7 @@ export async function claimRun(payload: Payload, req: PayloadRequest, runId: str
 
 /** Draft-enabled collections keep a version row; stamp the applied hash there too so publishing a draft carries a current hash. */
 const versioned = new Set(['events', 'newsletters', 'posts', 'pages', 'initiatives'])
-async function stampVersionHash(payload: Payload, req: PayloadRequest, collection: string, id: string | number, hash: string) {
+export async function stampVersionHash(payload: Payload, req: PayloadRequest, collection: string, id: string | number, hash: string) {
   if (!versioned.has(collection)) return
   await executor(payload, req).execute(sql`UPDATE ${sql.raw(`"_${collection}_v"`)} SET version_wp_applied_hash = ${hash} WHERE parent_id = ${id} AND latest = true`)
 }
@@ -384,7 +384,7 @@ export async function publishExisting(payload: Payload, input: unknown, options:
 export type JournalRow = { id: string | number; sequence: number; collection: string; docId: string; wpId: number; action: 'created' | 'updated'; preImage: any; postHash: string; createdAt: string }
 
 export type RollbackOptions = {
-  discardEdits?: boolean
+  discardEdits?: boolean; allowMissingFiles?: boolean
   /** Take over a run still marked `running`. Only allowed once it is older than `staleAfterMs`. */
   takeOverStale?: boolean
   /** Idle time since the run's last write (its heartbeat). Default one hour; lowering it is an explicit operator decision (CLI `--stale-after-minutes`). */
@@ -423,6 +423,13 @@ export async function rollback(payload: Payload, runId: string, options: Rollbac
       const liveRuns = new Set((await payload.find({ collection: 'wp-import-runs', where: { status: { not_equals: 'rolled-back' } }, limit: 100000, pagination: false, overrideAccess: true, req })).docs.map(doc => (doc as Doc).runId as string))
       const touchedHere = new Set(rows.map(row => `${row.collection}:${row.docId}`))
 
+      // `finish-media` links bodies to attached files, so an attach run cannot be undone under it.
+      const attachAt = rows.filter(row => row.preImage?.attach === true).map(row => new Date(row.createdAt).getTime())
+      if (attachAt.length) {
+        const later = (await payload.find({ collection: 'wp-import-journal', where: { and: [{ collection: { not_equals: 'media' } }, { createdAt: { greater_than: new Date(Math.min(...attachAt)).toISOString() } }] }, limit: 100000, pagination: false, depth: 0, overrideAccess: true, req })).docs as unknown as (JournalRow & { runId: string })[]
+        if (later.some(row => row.preImage?.finish === true && liveRuns.has(row.runId))) refuse('media', 'later-run-depends-on-document')
+      }
+
       // Preconditions, all evaluated inside the transaction.
       const current = new Map<string, Doc | undefined>()
       for (const row of rows) {
@@ -438,7 +445,7 @@ export async function rollback(payload: Payload, runId: string, options: Rollbac
           const { filename, filesize } = row.preImage.attached
           if ((doc.filename !== filename || doc.filesize !== filesize) && !options.discardEdits) refuse(label, 'edited-since-import')
           // Also catches a wrong CMS_MEDIA_DIR, which would otherwise leave the files behind silently.
-          else if (doc.filename && !existsSync(join(mediaDirectory(), basename(String(doc.filename))))) refuse(label, 'media-file-not-found')
+          else if (!options.allowMissingFiles && doc.filename && !existsSync(join(mediaDirectory(), basename(String(doc.filename))))) refuse(label, 'media-file-not-found')
         }
         // A redirect row follows its document's publication state (an editor publishing or unpublishing it flips `active` inside the
         // same transaction, see src/collections/redirect-sync.ts), so that flip alone is not an edit.
@@ -505,7 +512,7 @@ export async function rollback(payload: Payload, runId: string, options: Rollbac
   }
   // Only after the commit. A file that cannot be removed is reported; the records are already references again.
   if (result.ok) for (const name of attached) {
-    try { await rm(join(mediaDirectory(), basename(name)), { force: true }) } catch { result.ok = false; refuse('media', 'file-removal-failed') }
+    try { await rm(join(mediaDirectory(), basename(name)), { force: true }) } catch { result.ok = false; result.refusals.push({ collection: 'media', reason: 'file-removal-failed', file: basename(name) }) }
   }
   return result
 }

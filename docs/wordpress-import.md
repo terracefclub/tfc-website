@@ -299,17 +299,16 @@ removed. Verified locally: `migrate`, `migrate:down`, `migrate` again, and a sec
 ## What the Kinsta ZIP adds
 
 Not yet supplied. When it arrives, first run `web/tools/kinsta-backup-preflight.py` (see the parity plan), then
-[bring over the media originals](#media-originals-from-the-zip). Menus, plugin settings and upload-link rewriting are
-still not built; the typed hooks are in `web/tools/wp-import/zip-hooks.ts` and report as `todo-kinsta-zip`.
+[bring over the media originals](#media-originals-from-the-zip), [finish upload links](#upload-links-and-pending-media) and
+[read menus and settings](#menus-and-settings-from-the-sql-dump). All of it is tested with synthetic data only.
 
-| ZIP content | Adds | Hook / where it plugs in |
-| --- | --- | --- |
-| `public/wp-content/uploads/` bytes | Original files for every Media reference, with SHA-256 reconciliation of derivatives, the missing attachments the export lacks (18 referenced IDs, 28 body URLs), PDFs for newsletters. Needed before any Media can be public and before newsletters, events with posters, and initiatives with images can publish. | `MediaBytesProvider.find()`; the CMS stage then updates each reference with `file` (the Media hook already accepts that and keeps `public: false` until an editor approves). Planner would clear `media-bytes-pending` once bytes verify. |
-| Same uploads | Rewrite of old-site upload links (`oldSiteUploadLinks` in the report) in bodies to the local copies. | `UploadLinkRewriter.rewrite()`; the planner would clear `unresolved-links` for them. |
-| SQL dump, menus (`nav_menu_item`, term relationships) | Real menu structure for the 11 menu items the WXR only names; category/term relationships for Pages. | `DatabaseTableProvider.menus()` feeding a future navigation collection. |
-| SQL dump, plugin options | Divi, The Events Calendar, Yoast, redirect-plugin and Gravity Forms settings (site-wide settings not in the WXR); real redirect rules to merge with this map. | `DatabaseTableProvider.pluginOption(name)` with an allowlist; secrets must never be persisted. |
-| SQL dump, `wp_users`/`wp_usermeta`, entries | Not imported: no WordPress accounts become users, and Gravity Forms entries stay excluded. | none by design |
-| Kinsta redirects, Nginx and DNS | **Not in the ZIP** (provider settings). Export separately; see the parity plan. | out of scope for the job |
+| ZIP content | Result |
+| --- | --- |
+| `public/wp-content/uploads/` bytes | Originals attached to the Media records the plan references; upload links in post and page bodies rewritten to them. |
+| SQL dump, menus and redirect-plugin rules | A private review file. There is no navigation collection yet, so nothing is written to the site. |
+| SQL dump, plugin options | An allowlist of site, social and events settings in the same file. Every other option is skipped. |
+| SQL dump, users and Gravity Forms tables | Never read into any output. |
+| Kinsta redirects, Nginx and DNS | **Not in the ZIP** (provider settings). Export separately; see the parity plan. |
 
 ## Media originals from the ZIP
 
@@ -338,9 +337,10 @@ the CMS account. Extraction runs on the operator's machine; copy the directory t
 - Never copied: the SQL dump, plugins, themes, configuration, and anything under a Gravity Forms upload directory.
   Form entries and their uploaded files stay excluded.
 - Attached files stay private. A record an editor changed, or that already has a file, is left alone.
-- Not done: documents flagged `media-bytes-pending` stay drafts until an editor makes the media public and publishes
-  them; upload links in bodies are not rewritten; unreferenced uploads and resized derivatives are not imported.
-- Roll back the attach run before rolling back the apply run that created the records.
+- Not imported: unreferenced uploads and resized derivatives.
+- Roll back in reverse order: the `finish-media` run, then the attach run, then the apply run that created the records.
+- If an attached file is really gone, rollback refuses with `media-file-not-found`. First check `CMS_MEDIA_DIR`; then
+  pass `--allow-missing-files`. A `file-removal-failed` entry names the file left in the media directory; delete it by hand.
 
 ## Limits and open items
 
@@ -462,3 +462,29 @@ targets and 39 distinct old-site upload paths.
 Rehearsal on the local stack: `apply` created 215 documents and 79 redirects (inactive); `publish --dry-run` and `publish` published the 36 eligible drafts and activated their 36
 redirects; a second `publish` published nothing; re-applying the plan was a no-op; unpublishing and publishing one post in the Payload admin flipped its redirect immediately; and `rollback` of the
 publish run, then of the apply run, left no imported rows.
+
+## Upload links and pending media
+
+Run after `attach-media`, with the same plan.
+
+```sh
+cd cms
+direnv exec . tools/with-local bun tools/wp-import.ts finish-media --plan /private/plan.json --dry-run
+direnv exec . tools/with-local bun tools/wp-import.ts finish-media --plan /private/plan.json --report /private/finish-report.json
+```
+
+- Post and page links and images under `/wp-content/uploads/` that match an attached original (resized names fall back to
+  the original) point at `/api/media/file/...`. Links to files that are not held stay as they were.
+- `media-bytes-pending` is cleared where every referenced record has a file. Nothing is published and no media becomes
+  public: an editor does both, and a rewritten link does not load for visitors until its media is public.
+- A published document gets a draft version. Edited documents are skipped. The `unresolved-links` flag is not recalculated.
+
+## Menus and settings from the SQL dump
+
+```sh
+# From the repository root, on the operator's machine. Writes one new 0600 file and prints counts.
+python3 -B web/tools/kinsta-site-settings.py /private/kinsta.zip /private/plan.json /private/site-settings.json
+```
+
+The file holds each menu with its order, nesting and new-site paths (items that cannot be mapped say `unresolved`),
+enabled non-regex redirect rules, and the allowlisted settings. An editor applies what is wanted by hand.

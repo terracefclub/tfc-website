@@ -1271,10 +1271,10 @@
    "publishCandidatesWithoutRedirect": 6
   },
   "extensions": {
-   "mediaBytes": "todo-kinsta-zip",
-   "menus": "todo-kinsta-zip",
-   "pluginSettings": "todo-kinsta-zip",
-   "uploadLinkRewrite": "todo-kinsta-zip"
+   "mediaBytes": "attach-media-step",
+   "menus": "site-settings-report",
+   "pluginSettings": "site-settings-report",
+   "uploadLinkRewrite": "finish-media-step"
   },
   "contentGates": {
    "minBodyTextChars": 200,
@@ -1298,5 +1298,5 @@
    ]
   }
  },
- "planSha256": "a61d8325cfff9898b7560993ab4ebce7bb547355f958d31818368f7eccfeef42"
+ "planSha256": "5fc394348220f797cdf6d5ed3e9e2c67a134493add0666aebff0e167790975c7"
 }

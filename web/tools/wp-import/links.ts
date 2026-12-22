@@ -41,3 +41,18 @@ export function auditLinks(html: string, context: LinkContext): DocLinks {
   }
   return { unresolved: [...unresolved].sort(), uploads: [...uploads].sort(), uploadImages, internal };
 }
+
+/**
+ * Point old-site upload links and images at local copies. `resolve` gets the path below the uploads directory and returns the
+ * local public path, or null to leave the value alone. A resized derivative (`name-300x200.jpg`) falls back to its original.
+ */
+export function rewriteUploadLinks(html: string, hosts: ReadonlySet<string>, resolve: (relative: string) => string | null): string {
+  return html.replace(/(<a\b[^>]*?\shref="|<img\b[^>]*?\ssrc=")([^"]*)(?=")/gi, (whole, lead: string, value: string) => {
+    const target = internalPath(value, hosts);
+    if (!target?.path.startsWith(uploadPrefix)) return whole;
+    let relative: string;
+    try { relative = decodeURIComponent(target.path.slice(uploadPrefix.length)); } catch { return whole; }
+    const local = resolve(relative) ?? resolve(relative.replace(/-\d+x\d+(?=\.[A-Za-z0-9]+$)/, ''));
+    return local ? lead + local : whole;
+  });
+}

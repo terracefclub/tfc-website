@@ -200,5 +200,97 @@ class KinstaMediaExtractTest(unittest.TestCase):
         self.assertFalse((checkout / "media").exists())
 
 
+def php(value):
+    if isinstance(value, str):
+        return f's:{len(value.encode())}:"{value}";'
+    return f"a:{len(value)}:{{" + "".join(php(k) + php(v) for k, v in value.items()) + "}"
+
+
+def sql_text(value):
+    return "NULL" if value is None else "'" + str(value).replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n") + "'"
+
+
+def table(name, columns, rows):
+    create = f"CREATE TABLE `{name}` (\n" + "".join(f"  `{c}` longtext,\n" for c in columns) + "  PRIMARY KEY (`x`)\n) ENGINE=InnoDB;\n"
+    values = ",".join("(" + ",".join(map(sql_text, row)) + ")" for row in rows)
+    return create + f"INSERT INTO `{name}` VALUES {values};\n"
+
+
+class KinstaSiteSettingsTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+
+    def test_reads_menus_settings_and_redirects_and_nothing_private(self):
+        items = [("10", "", "nav_menu_item", "publish", "2"), ("11", "Pay; (dues)", "nav_menu_item", "publish", "1"),
+                 ("12", "Old", "nav_menu_item", "publish", "3"), ("13", "Draft", "nav_menu_item", "draft", "4"),
+                 ("14", "Mail", "nav_menu_item", "publish", "5"), ("15", "Query", "nav_menu_item", "publish", "6"),
+                 ("16", "", "nav_menu_item", "publish", "7"),
+                 ("5", SECRET.decode(), "post", "publish", "0")]
+        meta = [("10", "_menu_item_type", "post_type"), ("10", "_menu_item_object_id", "7"),
+                ("11", "_menu_item_type", "custom"), ("11", "_menu_item_url", "https://pay.invalid/it's?a=1"),
+                ("11", "_menu_item_menu_item_parent", "10"),
+                ("12", "_menu_item_type", "custom"), ("12", "_menu_item_url", "https://princetonterraceclub.org/history/#board"),
+                ("14", "_menu_item_type", "custom"), ("14", "_menu_item_url", "mailto:club@example.invalid"),
+                ("15", "_menu_item_type", "custom"), ("15", "_menu_item_url", "https://terracefclub.org/?page_id=7"),
+                ("16", "_menu_item_type", "taxonomy"), ("16", "_menu_item_object_id", "7"),
+                ("5", "private_meta", SECRET.decode())]
+        options = [("blogname", "Terrace \u00e9 \"club\";\nline"), ("mailserver_pass", SECRET.decode()),
+                   ("wpseo_social", php({"instagram_url": "https://insta.invalid/t", "app_secret": SECRET.decode()})),
+                   ("et_divi", "O:8:\"stdClass\":0:{}")]
+        dump = "/* synthetic; dump */\n-- comment with a ' quote\n" + "".join([
+            table("wp_posts", ["ID", "post_title", "post_type", "post_status", "menu_order"], items),
+            table("wp_postmeta", ["post_id", "meta_key", "meta_value"], meta),
+            table("wp_terms", ["term_id", "name", "slug"], [("1", "Main", "main")]),
+            table("wp_term_taxonomy", ["term_taxonomy_id", "term_id", "taxonomy"], [("2", "1", "nav_menu")]),
+            table("wp_term_relationships", ["object_id", "term_taxonomy_id"], [(i, "2") for i in ("10", "11", "12", "13", "14", "15", "16")]),
+            table("wp_options", ["option_name", "option_value"], options),
+            table("wp_redirection_items", ["url", "status", "action_type", "regex", "action_data", "action_code"],
+                  [("/old", "enabled", "url", "0", "/new", "301"), ("/(.*)", "enabled", "url", "1", "/x", "301")]),
+            table("wp_gf_entry", ["id", "value"], [("1", SECRET.decode())]),
+            table("wp_users", ["ID", "user_pass"], [("1", SECRET.decode())]),
+        ])
+        archive = self.root / "backup.zip"
+        with zipfile.ZipFile(archive, "w") as handle:
+            handle.writestr("site.sql", dump)
+            handle.writestr("public/wp-load.php", b"<?php /* never executed */")
+            handle.writestr("public/wp-content/uploads/a.png", b"synthetic")
+        archive.chmod(0o600)
+        plan = self.root / "plan.json"
+        plan.write_text(json.dumps({"kind": "wp-import-plan", "planSha256": "a" * 64, "docs": [
+            {"collection": "pages", "wpId": 7, "data": {"title": "About us"}}],
+            "redirects": [{"wpId": 7, "sourcePath": "/history", "destination": "/pages/about-us"}]}))
+        plan.chmod(0o600)
+        out = self.root / "settings.json"
+        result = subprocess.run([sys.executable, "-B", TOOL.parent / "kinsta-site-settings.py", archive, plan, out],
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o600)
+        self.assertNotIn(SECRET.decode(), out.read_text() + result.stdout)
+        data = json.loads(out.read_text())
+        menu, = data["menus"]
+        self.assertEqual([(i["wpId"], i["title"], i["parent"], i.get("path"), i.get("url")) for i in menu["items"]], [
+            (11, "Pay; (dues)", 10, None, "https://pay.invalid/it's?a=1"),
+            (10, "About us", None, "/pages/about-us", None),
+            (12, "Old", None, "/pages/about-us#board", None),
+            (14, "Mail", None, None, "mailto:club@example.invalid"), (15, "Query", None, None, None),
+            (16, "", None, None, None)])
+        self.assertEqual([i.get("unresolved") for i in menu["items"][-2:]], ["no-new-path", "taxonomy"])
+        # A truncated dump fails at once instead of backtracking.
+        with zipfile.ZipFile(archive, "w") as handle:
+            handle.writestr("site.sql", dump + "INSERT INTO `wp_options` VALUES ('" + "a" * 200000)
+            handle.writestr("public/wp-load.php", b"<?php /* never executed */")
+            handle.writestr("public/wp-content/uploads/a.png", b"synthetic")
+        again = subprocess.run([sys.executable, "-B", TOOL.parent / "kinsta-site-settings.py", archive, plan, self.root / "again.json"],
+                               capture_output=True, text=True, timeout=20)
+        self.assertEqual((again.returncode, again.stderr), (1, "The SQL dump is truncated or damaged.\n"))
+        self.assertEqual(data["settings"], {"blogname": "Terrace \u00e9 \"club\";\nline",
+                                            "wpseo_social": {"instagram_url": "https://insta.invalid/t"}})
+        self.assertEqual(data["skipped"], [{"option": "et_divi", "reason": "unreadable"}])
+        self.assertEqual((data["redirectRules"], data["skippedRedirectRules"]),
+                         ([{"source": "/old", "target": "/new", "code": 301}], 1))
+
+
 if __name__ == "__main__":
     unittest.main()

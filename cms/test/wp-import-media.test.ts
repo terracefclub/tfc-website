@@ -10,6 +10,8 @@ import config from '../src/payload.config'
 import { mediaDirectory } from '../src/media-directory'
 import { apply, rollback } from '../tools/wp-import/apply'
 import { attachMedia } from '../tools/wp-import/media'
+import { finishMedia } from '../tools/wp-import/finish'
+import { hashOf } from '../../web/tools/wp-import/plan-schema'
 import { parseArgs, writes } from '../tools/wp-import'
 import type { Plan } from '../../web/tools/wp-import/plan-schema'
 
@@ -148,6 +150,52 @@ describe('Kinsta ZIP media', () => {
     writeFileSync(manifest, saved)
   })
 
+  // The committed plan has no body link to an attachment, so one is added and the plan resealed.
+  const linked = (() => {
+    const copy: Plan = structuredClone(plan)
+    const doc = copy.docs.find(item => item.collection === 'posts' && item.data.bodyHtml)!
+    const old = 'https://princetonterraceclub.org/wp-content/uploads/2024/03'
+    doc.data.bodyHtml += `<p><a href="${old}/fall-2024.pdf" rel="noopener noreferrer">Issue</a></p><img src="${old}/story-photo-300x200.png" alt="Synthetic"><img src="${old}/absent.jpg" alt="Not held">`
+    doc.targetHash = hashOf({ data: doc.data, refs: doc.refs })
+    const { planSha256, ...rest } = copy
+    return { plan: { ...rest, planSha256: hashOf(rest) } as Plan, wpId: doc.wpId }
+  })()
+  const body = async () => (await payload.find({ collection: 'posts', where: { wpId: { equals: linked.wpId } }, draft: true, depth: 0, overrideAccess: true })).docs[0] as any
+  const flagged = async () => {
+    let total = 0
+    for (const collection of ['events', 'newsletters', 'initiatives'] as const) {
+      const found = await payload.find({ collection, where: { wpId: { exists: true } }, draft: true, depth: 0, pagination: false, overrideAccess: true })
+      total += found.docs.filter((doc: any) => doc.wpReviewFlags?.includes('media-bytes-pending')).length
+    }
+    return total
+  }
+
+  test('finish-media rewrites upload links to attached files, clears the pending flag, and rolls back', async () => {
+    const edit = runId()
+    expect((await apply(payload, linked.plan, { runId: edit })).counts.failed).toBe(0)
+    const original = (await body()).bodyHtml, pendingBefore = await flagged()
+    const preview = await finishMedia(payload, linked.plan, { write: false })
+    expect((await body()).bodyHtml).toBe(original)
+
+    const finish = runId()
+    const report = await finishMedia(payload, linked.plan, { runId: finish })
+    expect(report.counts).toEqual(preview.counts)
+    expect(report.counts.failed).toBe(0)
+    expect(report.counts.linksRewritten).toBe(1)
+    expect(report.counts.flagsCleared).toBeGreaterThan(0)
+    expect(await flagged()).toBe(pendingBefore - report.counts.flagsCleared)
+    const after = (await body()).bodyHtml as string
+    expect(after.match(/\/api\/media\/file\//g)).toHaveLength(2)
+    expect(after).toContain('/wp-content/uploads/2024/03/absent.jpg')
+    expect((await finishMedia(payload, linked.plan, { runId: runId() })).counts.updated).toBe(0)
+    expect((await rollback(payload, attached)).refusals.map(item => item.reason)).toContain('later-run-depends-on-document')
+
+    expect((await rollback(payload, finish)).ok).toBe(true)
+    expect((await body()).bodyHtml).toBe(original)
+    expect(await flagged()).toBe(pendingBefore)
+    expect((await rollback(payload, edit)).ok).toBe(true)
+  })
+
   test('rollback removes the files first, then the references', async () => {
     const names = (await records()).filter(record => record.filename).map(record => record.filename)
     const early = await rollback(payload, applied)
@@ -162,7 +210,10 @@ describe('Kinsta ZIP media', () => {
     expect((await rollback(payload, attached)).refusals.map(item => item.reason)).toContain('edited-since-import')
     await flag({ filesize: first.filesize })
 
-    const result = await rollback(payload, attached)
+    // A genuinely lost file blocks the rollback until the operator says so.
+    rmSync(join(mediaDirectory(), names[0]))
+    expect((await rollback(payload, attached)).refusals.map(item => item.reason)).toContain('media-file-not-found')
+    const result = await rollback(payload, attached, { allowMissingFiles: true })
     expect(result).toMatchObject({ ok: true, restored: 3 })
     expect((await records()).every(record => !record.filename)).toBe(true)
     for (const name of names) expect(existsSync(join(mediaDirectory(), name))).toBe(false)
