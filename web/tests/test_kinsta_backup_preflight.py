@@ -231,7 +231,7 @@ class KinstaSiteSettingsTest(unittest.TestCase):
         meta = [("10", "_menu_item_type", "post_type"), ("10", "_menu_item_object_id", "7"),
                 ("11", "_menu_item_type", "custom"), ("11", "_menu_item_url", "https://pay.invalid/it's?a=1"),
                 ("11", "_menu_item_menu_item_parent", "10"),
-                ("12", "_menu_item_type", "custom"), ("12", "_menu_item_url", "https://princetonterraceclub.org/history/"),
+                ("12", "_menu_item_type", "custom"), ("12", "_menu_item_url", "https://princetonterraceclub.org/history/#board"),
                 ("14", "_menu_item_type", "custom"), ("14", "_menu_item_url", "mailto:club@example.invalid"),
                 ("15", "_menu_item_type", "custom"), ("15", "_menu_item_url", "https://terracefclub.org/?page_id=7"),
                 ("16", "_menu_item_type", "taxonomy"), ("16", "_menu_item_object_id", "7"),
@@ -273,7 +273,7 @@ class KinstaSiteSettingsTest(unittest.TestCase):
         self.assertEqual([(i["wpId"], i["title"], i["parent"], i.get("path"), i.get("url")) for i in menu["items"]], [
             (11, "Pay; (dues)", 10, None, "https://pay.invalid/it's?a=1"),
             (10, "About us", None, "/pages/about-us", None),
-            (12, "Old", None, "/pages/about-us", None),
+            (12, "Old", None, "/pages/about-us#board", None),
             (14, "Mail", None, None, "mailto:club@example.invalid"), (15, "Query", None, None, None),
             (16, "", None, None, None)])
         self.assertEqual([i.get("unresolved") for i in menu["items"][-2:]], ["no-new-path", "taxonomy"])

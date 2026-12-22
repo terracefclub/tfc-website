@@ -183,10 +183,11 @@ def target_of(meta, hosts, redirects, by_path, planned):
     if parts.hostname and parts.hostname.lower() not in hosts:
         return {"url": url}
     path = parts.path.rstrip("/") or "/"
+    anchor = "#" + parts.fragment if parts.fragment else ""
     if not parts.query and path == "/":
-        return {"path": "/"}
+        return {"path": "/" + anchor}
     if not parts.query and path in by_path:
-        return {"path": by_path[path]}
+        return {"path": by_path[path] + anchor}
     return {"unresolved": "no-new-path", "oldUrl": url}
 
 
