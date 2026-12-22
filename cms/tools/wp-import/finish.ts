@@ -20,12 +20,6 @@ export async function finishMedia(payload: Payload, input: unknown, options: { w
   const write = options.write !== false
   const now = options.now ?? (() => new Date())
   const runId = write ? options.runId ?? newRunId(now()) : null
-  if (runId) {
-    if (!runIdPattern.test(runId)) throw new Error('Invalid run id.')
-    if ((await payload.find({ collection: 'wp-import-runs', where: { runId: { equals: runId } }, limit: 1, overrideAccess: true })).totalDocs) throw new Error('Run id already used.')
-    await payload.create({ collection: 'wp-import-runs', overrideAccess: true, data: { runId, status: 'running', publish: false, startedAt: now().toISOString(), sourceSha256: plan.sourceSha256, planSha256: plan.planSha256 } })
-  }
-
   // Attached originals, by WordPress ID and by their old path below wp-content/uploads.
   const files = new Map<number, string>(), byPath = new Map<string, string>(), hosts = new Set<string>(oldSiteHosts)
   for (const doc of plan.docs.filter(doc => doc.collection === 'media')) {
@@ -37,6 +31,13 @@ export async function finishMedia(payload: Payload, input: unknown, options: { w
     files.set(doc.wpId, filename)
     const path = sourceFile ?? (url ? decodeURIComponent(url.pathname).split('/wp-content/uploads/')[1] : undefined)
     if (path) byPath.set(path, `/api/media/file/${encodeURIComponent(filename)}`)
+  }
+
+  // The run row is opened only after the lookups, so a failure there leaves no run behind.
+  if (runId) {
+    if (!runIdPattern.test(runId)) throw new Error('Invalid run id.')
+    if ((await payload.find({ collection: 'wp-import-runs', where: { runId: { equals: runId } }, limit: 1, overrideAccess: true })).totalDocs) throw new Error('Run id already used.')
+    await payload.create({ collection: 'wp-import-runs', overrideAccess: true, data: { runId, status: 'running', publish: false, startedAt: now().toISOString(), sourceSha256: plan.sourceSha256, planSha256: plan.planSha256 } })
   }
 
   const documents: FinishOutcome[] = []

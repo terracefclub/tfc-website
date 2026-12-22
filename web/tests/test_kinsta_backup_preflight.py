@@ -225,11 +225,16 @@ class KinstaSiteSettingsTest(unittest.TestCase):
     def test_reads_menus_settings_and_redirects_and_nothing_private(self):
         items = [("10", "", "nav_menu_item", "publish", "2"), ("11", "Pay; (dues)", "nav_menu_item", "publish", "1"),
                  ("12", "Old", "nav_menu_item", "publish", "3"), ("13", "Draft", "nav_menu_item", "draft", "4"),
+                 ("14", "Mail", "nav_menu_item", "publish", "5"), ("15", "Query", "nav_menu_item", "publish", "6"),
+                 ("16", "", "nav_menu_item", "publish", "7"),
                  ("5", SECRET.decode(), "post", "publish", "0")]
         meta = [("10", "_menu_item_type", "post_type"), ("10", "_menu_item_object_id", "7"),
                 ("11", "_menu_item_type", "custom"), ("11", "_menu_item_url", "https://pay.invalid/it's?a=1"),
                 ("11", "_menu_item_menu_item_parent", "10"),
                 ("12", "_menu_item_type", "custom"), ("12", "_menu_item_url", "https://princetonterraceclub.org/history/"),
+                ("14", "_menu_item_type", "custom"), ("14", "_menu_item_url", "mailto:club@example.invalid"),
+                ("15", "_menu_item_type", "custom"), ("15", "_menu_item_url", "https://terracefclub.org/?page_id=7"),
+                ("16", "_menu_item_type", "taxonomy"), ("16", "_menu_item_object_id", "7"),
                 ("5", "private_meta", SECRET.decode())]
         options = [("blogname", "Terrace \u00e9 \"club\";\nline"), ("mailserver_pass", SECRET.decode()),
                    ("wpseo_social", php({"instagram_url": "https://insta.invalid/t", "app_secret": SECRET.decode()})),
@@ -239,7 +244,7 @@ class KinstaSiteSettingsTest(unittest.TestCase):
             table("wp_postmeta", ["post_id", "meta_key", "meta_value"], meta),
             table("wp_terms", ["term_id", "name", "slug"], [("1", "Main", "main")]),
             table("wp_term_taxonomy", ["term_taxonomy_id", "term_id", "taxonomy"], [("2", "1", "nav_menu")]),
-            table("wp_term_relationships", ["object_id", "term_taxonomy_id"], [(i, "2") for i in ("10", "11", "12", "13")]),
+            table("wp_term_relationships", ["object_id", "term_taxonomy_id"], [(i, "2") for i in ("10", "11", "12", "13", "14", "15", "16")]),
             table("wp_options", ["option_name", "option_value"], options),
             table("wp_redirection_items", ["url", "status", "action_type", "regex", "action_data", "action_code"],
                   [("/old", "enabled", "url", "0", "/new", "301"), ("/(.*)", "enabled", "url", "1", "/x", "301")]),
@@ -268,7 +273,18 @@ class KinstaSiteSettingsTest(unittest.TestCase):
         self.assertEqual([(i["wpId"], i["title"], i["parent"], i.get("path"), i.get("url")) for i in menu["items"]], [
             (11, "Pay; (dues)", 10, None, "https://pay.invalid/it's?a=1"),
             (10, "About us", None, "/pages/about-us", None),
-            (12, "Old", None, "/pages/about-us", None)])
+            (12, "Old", None, "/pages/about-us", None),
+            (14, "Mail", None, None, "mailto:club@example.invalid"), (15, "Query", None, None, None),
+            (16, "", None, None, None)])
+        self.assertEqual([i.get("unresolved") for i in menu["items"][-2:]], ["no-new-path", "taxonomy"])
+        # A truncated dump fails at once instead of backtracking.
+        with zipfile.ZipFile(archive, "w") as handle:
+            handle.writestr("site.sql", dump + "INSERT INTO `wp_options` VALUES ('" + "a" * 200000)
+            handle.writestr("public/wp-load.php", b"<?php /* never executed */")
+            handle.writestr("public/wp-content/uploads/a.png", b"synthetic")
+        again = subprocess.run([sys.executable, "-B", TOOL.parent / "kinsta-site-settings.py", archive, plan, self.root / "again.json"],
+                               capture_output=True, text=True, timeout=20)
+        self.assertEqual((again.returncode, again.stderr), (1, "The SQL dump is truncated or damaged.\n"))
         self.assertEqual(data["settings"], {"blogname": "Terrace \u00e9 \"club\";\nline",
                                             "wpseo_social": {"instagram_url": "https://insta.invalid/t"}})
         self.assertEqual(data["skipped"], [{"option": "et_divi", "reason": "unreadable"}])

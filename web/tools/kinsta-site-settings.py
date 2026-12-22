@@ -33,7 +33,8 @@ OPTIONS = {
     "et_divi": ("divi_facebook_url", "divi_twitter_url", "divi_instagram_url"),
     "tribe_events_calendar_options": ("eventsSlug", "singleEventSlug", "postsPerPage", "dateWithoutYearFormat"),
 }
-TOKEN = re.compile(r"'(?:[^'\\]+|\\.|'')*'|\"(?:[^\"\\]+|\\.)*\"|`[^`]*`|--[^\n]*|/\*.*?\*/|[();,]|\s+|[^'\"`();,\s/-]+|.", re.S)
+# Unrolled string patterns: linear even when a damaged dump never closes a quote.
+TOKEN = re.compile(r"'[^'\\]*(?:(?:\\.|'')[^'\\]*)*'|\"[^\"\\]*(?:\\.[^\"\\]*)*\"|`[^`]*`|--[^\n]*|/\*.*?\*/|[();,]|\s+|[^'\"`();,\s/-]+|.", re.S)
 ESCAPES = {"0": "\0", "b": "\b", "n": "\n", "r": "\r", "t": "\t", "Z": "\x1a", "%": "\\%", "_": "\\_"}
 
 
@@ -41,6 +42,8 @@ def statements(sql):
     current = []
     for match in TOKEN.finditer(sql):
         token = match.group()
+        if token in ("'", '"', "`"):
+            raise Rejected("The SQL dump is truncated or damaged.")
         if token == ";":
             yield current
             current = []
@@ -160,26 +163,38 @@ def settings_from(rows, skipped):
     return out
 
 
-def target_of(meta, plan_docs, redirects, by_path):
+def target_of(meta, hosts, redirects, by_path, planned):
     kind = meta.get("_menu_item_type")
+    object_id = int(meta.get("_menu_item_object_id") or 0)
     if kind == "post_type":
-        wp_id = int(meta.get("_menu_item_object_id") or 0)
-        return {"path": redirects[wp_id]} if wp_id in redirects else {"unresolved": "not-in-plan", "wpId": wp_id}
-    if kind == "custom":
-        url = meta.get("_menu_item_url") or ""
-        parts = urlsplit(url)
-        if parts.hostname and parts.hostname not in OLD_HOSTS and parts.hostname not in plan_docs:
-            return {"url": url} if parts.scheme in ("http", "https", "mailto") else {"unresolved": "scheme"}
-        path = parts.path.rstrip("/") or "/"
-        return {"path": by_path.get(path, path)} if url and url != "#" else {"unresolved": "placeholder"}
-    return {"unresolved": str(kind or "unknown")[:40], "wpId": int(meta.get("_menu_item_object_id") or 0)}
+        if object_id in redirects:
+            return {"path": redirects[object_id]}
+        return {"unresolved": "no-public-route" if object_id in planned else "not-in-plan", "wpId": object_id}
+    if kind != "custom":
+        return {"unresolved": str(kind or "unknown")[:40], "termOrObjectId": object_id}
+    url = meta.get("_menu_item_url") or ""
+    if not url or url.startswith("#"):
+        return {"unresolved": "placeholder"}
+    parts = urlsplit(url)
+    if parts.scheme in ("mailto", "tel"):
+        return {"url": url}
+    if parts.scheme not in ("", "http", "https"):
+        return {"unresolved": "scheme"}
+    if parts.hostname and parts.hostname.lower() not in hosts:
+        return {"url": url}
+    path = parts.path.rstrip("/") or "/"
+    if not parts.query and path == "/":
+        return {"path": "/"}
+    if not parts.query and path in by_path:
+        return {"path": by_path[path]}
+    return {"unresolved": "no-new-path", "oldUrl": url}
 
 
 def menus_from(tables, plan):
     redirects = {item["wpId"]: item["destination"] for item in plan.get("redirects", [])}
     by_path = {item["sourcePath"].rstrip("/") or "/": item["destination"] for item in plan.get("redirects", [])}
     titles = {doc["wpId"]: doc["data"].get("title") for doc in plan["docs"]}
-    old_hosts = {urlsplit(doc["data"].get("sourceUrl") or "").hostname for doc in plan["docs"]} - {None}
+    hosts = OLD_HOSTS | ({urlsplit(doc["data"].get("sourceUrl") or "").hostname for doc in plan["docs"]} - {None})
     names = {row["term_id"]: row for row in tables["terms"]}
     menus = {row["term_taxonomy_id"]: names[row["term_id"]] for row in tables["term_taxonomy"]
              if row.get("taxonomy") == "nav_menu" and row.get("term_id") in names}
@@ -197,8 +212,10 @@ def menus_from(tables, plan):
         wp_id = int(item.get("_menu_item_object_id") or 0)
         result[member[row["ID"]]]["items"].append({
             "wpId": int(row["ID"]), "parent": int(item.get("_menu_item_menu_item_parent") or 0) or None,
-            "order": int(row.get("menu_order") or 0), "title": row.get("post_title") or titles.get(wp_id) or "",
-            **target_of(item, old_hosts, redirects, by_path)})
+            "order": int(row.get("menu_order") or 0),
+            # A taxonomy item's object ID is a term ID, which must not be looked up among posts.
+            "title": row.get("post_title") or (titles.get(wp_id) if item.get("_menu_item_type") == "post_type" else None) or "",
+            **target_of(item, hosts, redirects, by_path, titles)})
     for menu in result.values():
         menu["items"].sort(key=lambda item: (item["order"], item["wpId"]))
     return sorted(result.values(), key=lambda menu: menu["slug"])
@@ -223,11 +240,13 @@ def extract(zip_path, plan_path, out):
         raise Rejected("The output must be a new absolute file.")
     media.private_output(out)
     with zipfile.ZipFile(zip_path) as archive:
-        dumps = [info for info in archive.infolist() if not info.is_dir() and info.filename.lower().endswith(".sql")
-                 and "wp-content" not in info.filename]
-        if len(dumps) != 1 or dumps[0].file_size > MAX_SQL:
-            raise Rejected("The ZIP needs exactly one SQL dump of a supported size.")
-        tables = read_tables(archive.read(dumps[0]).decode("utf-8", "replace"))
+        # The same file the preflight accepted: the one SQL dump beside the public directory.
+        members = {preflight.entry_path(info): info for info in archive.infolist() if not info.is_dir()}
+        root = next(path[:-2] for path in members if len(path) in (2, 3) and path[-2:] == ("public", "wp-load.php"))
+        dump = next(info for path, info in members.items() if path[:-1] == root and path[-1].lower().endswith(".sql"))
+        if dump.file_size > MAX_SQL:
+            raise Rejected("The SQL dump exceeds the supported size.")
+        tables = read_tables(archive.read(dump).decode("utf-8", "replace"))
     skipped = []
     rules, skipped_rules = redirect_rules(tables["redirection_items"])
     result = {"schemaVersion": 1, "kind": "wp-site-settings", "planSha256": plan["planSha256"],

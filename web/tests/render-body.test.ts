@@ -14,6 +14,11 @@ const hostile = [
 ].join('\n');
 
 describe('render-time sanitization', () => {
+  test('links to imported files point at the media origin, and nothing else does', async () => {
+    const html = await renderBody('<p><a href="/api/media/file/issue.pdf">Issue</a> <a href="/about">About</a></p>', { mediaOrigin: media });
+    expect(html).toContain(`href="${media}/api/media/file/issue.pdf"`);
+    expect(html).toContain('href="/about"');
+  });
   test('hostile stored HTML is neutralized even though the database should never hold it', async () => {
     const html = await renderBody(hostile, { mediaOrigin: media });
     expect(html).not.toMatch(/<script|<iframe|<style|<form|<input|<object|<svg|onclick|onerror|onmouseover|onload|javascript:|data:text|style=|class=|id=|evil\.example/i);

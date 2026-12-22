@@ -57,6 +57,12 @@ export async function renderBody(bodyHtml: string, options: RenderOptions = {}):
     return caption?.[1].trim() ? `<p>${caption[1]}</p>` : '';
   });
   html = html.replace(/<a\b[^>]*>\s*<\/a>/g, '');
+  // Links to imported files (newsletter PDFs and the like) live on the CMS media origin, like images.
+  html = html.replace(/<a\b[^>]*>/g, tag => {
+    const href = attribute(tag, 'href');
+    const local = href === undefined ? null : localMediaUrl(href, options.mediaOrigin);
+    return local ? tag.replace(/(\shref=")[^"]*(")/, (_all, a: string, b: string) => a + escapeAttr(local) + b) : tag;
+  });
 
   if (options.resolveOldPath) {
     const found = new Map<string, { path: string; fragment: string }>();
