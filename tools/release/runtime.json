@@ -1,5 +1,5 @@
 {
-  "node": "24.21.0",
+  "node": "24.22.3",
   "bun": "1.4.4",
   "platform": "linux",
   "arch": "x64",
