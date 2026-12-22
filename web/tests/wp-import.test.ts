@@ -10,6 +10,7 @@ import { canonicalJson, hashOf, planHash, resolveOldUrl, validatePlan, type Plan
 import { convertBody, convertShortcodes, htmlToText, isSafeHtml, safeUrl, sanitizeHtml } from '../tools/wp-import/sanitize';
 import { fixturePlan, fixtureXml } from '../tools/wp-import/write-fixture-plan';
 import { noExtensions } from '../tools/wp-import/zip-hooks';
+import { rewriteUploadLinks } from '../tools/wp-import/links';
 import { preflight } from '../tools/wxr-preflight';
 
 const xml = readFileSync(fixtureXml, 'utf8');
@@ -298,7 +299,7 @@ describe('reconciliation report', () => {
     expect(report.documents.every(item => /^[0-9a-f]{64}$/.test(item.sourceHash) && /^[0-9a-f]{64}$/.test(item.targetHash))).toBe(true);
     expect((report.counts.bySourceType as Record<string, Record<string, number>>).post).toMatchObject({ total: 15, publish: 9 });
     expect(report.unmapped.length).toBe(plan.unmapped.length);
-    expect(report.deferredToKinstaZip).toEqual({ mediaBytes: 'todo-kinsta-zip', menus: 'todo-kinsta-zip', pluginSettings: 'todo-kinsta-zip', uploadLinkRewrite: 'todo-kinsta-zip' });
+    expect(report.deferredToKinstaZip).toEqual(noExtensions.status());
     expect(report.redirects.length).toBe(plan.redirects.length);
   });
   test('content hashes change when the source changes and are stable otherwise', () => {
@@ -309,10 +310,13 @@ describe('reconciliation report', () => {
     expect(hashOf({ b: 1, a: [2, { d: 1, c: 2 }] })).toBe(hashOf(JSON.parse('{"a":[2,{"c":2,"d":1}],"b":1}')));
     expect(canonicalJson({ b: undefined, a: 1 })).toBe('{"a":1}');
   });
-  test('the Kinsta ZIP hooks are declared but unimplemented', () => {
-    expect(noExtensions.media).toBeNull();
-    expect(noExtensions.database).toBeNull();
-    expect(noExtensions.uploadLinks).toBeNull();
+  test('upload links are rewritten only for held files on this site', () => {
+    const hosts = new Set(['old.invalid']), held = new Map([['2024/a b.png', '/api/media/file/a.png']]);
+    const rewrite = (html: string) => rewriteUploadLinks(html, hosts, path => held.get(path) ?? null);
+    expect(rewrite('<a href="https://old.invalid/wp-content/uploads/2024/a%20b.png?x=1">a</a><img alt="x" src="/wp-content/uploads/2024/a%20b-30x20.png">'))
+      .toBe('<a href="/api/media/file/a.png">a</a><img alt="x" src="/api/media/file/a.png">');
+    for (const kept of ['<a href="https://elsewhere.invalid/wp-content/uploads/2024/a%20b.png">a</a>', '<img src="/wp-content/uploads/2024/other.png">',
+      '<p>/wp-content/uploads/2024/a%20b.png</p>', '<a href="/wp-content/uploads/%E0%A4%A">bad</a>']) expect(rewrite(kept)).toBe(kept);
   });
 });
 
