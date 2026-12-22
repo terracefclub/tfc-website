@@ -1,7 +1,8 @@
 // A synthetic Kinsta-shaped ZIP, taken through the same steps a real export will be:
 // preflight + extraction, apply, attach the originals, repeat, and roll back.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getPayload } from 'payload'
@@ -20,30 +21,58 @@ const directory = realpathSync(mkdtempSync(join(tmpdir(), 'terrace-wp-media-')))
 const zip = join(directory, 'kinsta.zip'), planFile = join(directory, 'plan.json'), media = join(directory, 'media')
 let payload: Awaited<ReturnType<typeof getPayload>>
 
-// Builds the archive with Python's zipfile (the extractor's own language; no extra dependency).
+// Synthetic originals, keyed by their path under wp-content/uploads.
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+const jpg = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64')
+function minimalPdf() {
+  let pdf = '%PDF-1.4\n'
+  const offsets = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [] /Count 0 >>'].map((body, index) => {
+    const at = pdf.length
+    pdf += `${index + 1} 0 obj\n${body}\nendobj\n`
+    return at
+  })
+  const table = pdf.length
+  pdf += `xref\n0 3\n0000000000 65535 f \n${offsets.map(at => `${String(at).padStart(10, '0')} 00000 n \n`).join('')}`
+  return Buffer.from(`${pdf}trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`)
+}
+const originals: Record<string, Buffer> = { '2024/03/fall-cover.jpg': jpg, '2024/03/story-photo.png': png, '2024/03/fall-2024.pdf': minimalPdf() }
+
+// With Python present, the originals go into a Kinsta-shaped ZIP and through the real preflight and
+// extractor. The CI container has no Python; there the same extractor output is written directly
+// (the extractor itself is tested in web/tests/test_kinsta_backup_preflight.py).
 const builder = `
-import base64, sys, zipfile
-png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
-jpg = base64.b64decode("/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=")
+import base64, json, sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("site.sql", "INSERT INTO wp_gf_entry VALUES ('synthetic-gravity-entry');")
     z.writestr("public/wp-load.php", "<?php /* never executed */")
-    z.writestr("public/wp-content/uploads/gravity_forms/1/submission.png", png)
-    z.writestr("public/wp-content/uploads/2024/03/fall-cover.jpg", jpg)
-    z.writestr("public/wp-content/uploads/2024/03/story-photo.png", png)
-    pdf, offsets = b"%PDF-1.4\\n", []
-    for number, body in enumerate([b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [] /Count 0 >>"], 1):
-        offsets.append(len(pdf))
-        pdf += b"%d 0 obj\\n%s\\nendobj\\n" % (number, body)
-    table = len(pdf)
-    pdf += b"xref\\n0 3\\n0000000000 65535 f \\n" + b"".join(b"%010d 00000 n \\n" % at for at in offsets)
-    pdf += b"trailer\\n<< /Size 3 /Root 1 0 R >>\\nstartxref\\n%d\\n%%%%EOF\\n" % table
-    z.writestr("public/wp-content/uploads/2024/03/fall-2024.pdf", pdf)
+    z.writestr("public/wp-content/uploads/gravity_forms/1/submission.png", b"synthetic")
+    for name, content in json.loads(sys.argv[2]).items():
+        z.writestr("public/wp-content/uploads/" + name, base64.b64decode(content))
 `
 const python = (...args: string[]) => {
   const result = Bun.spawnSync(['python3', '-B', ...args], { stdout: 'pipe', stderr: 'pipe' })
   if (result.exitCode !== 0) throw new Error(result.stderr.toString())
-  return result.stdout.toString()
+}
+
+function prepareMedia() {
+  writeFileSync(planFile, JSON.stringify(plan), { mode: 0o600 })
+  if (Bun.which('python3')) {
+    python('-c', builder, zip, JSON.stringify(Object.fromEntries(Object.entries(originals).map(([name, content]) => [name, content.toString('base64')]))))
+    chmodSync(zip, 0o600)
+    python(join(import.meta.dir, '../../web/tools/kinsta-media-extract.py'), zip, planFile, media)
+    return
+  }
+  mkdirSync(media, { mode: 0o700 })
+  const files: Record<string, unknown>[] = [], skipped: Record<string, unknown>[] = []
+  for (const doc of plan.docs.filter(doc => doc.collection === 'media')) {
+    const { sourceFile, mimeType } = doc.data as { sourceFile?: string; mimeType?: string }
+    const content = originals[sourceFile ?? '']
+    if (!content) { skipped.push({ wpId: doc.wpId, reason: 'not-in-archive' }); continue }
+    const name = sourceFile!.split('/').at(-1)!, file = `${doc.wpId}.${name.split('.').at(-1)}`
+    writeFileSync(join(media, file), content, { mode: 0o600 })
+    files.push({ wpId: doc.wpId, file, name, mimeType, bytes: content.length, sha256: createHash('sha256').update(content).digest('hex') })
+  }
+  writeFileSync(join(media, 'manifest.json'), JSON.stringify({ schemaVersion: 1, kind: 'wp-import-media-manifest', planSha256: plan.planSha256, files, skipped }), { mode: 0o600 })
 }
 
 async function purge() {
@@ -60,10 +89,7 @@ beforeAll(async () => {
   if (process.env.CMS_LOCAL_BOOTSTRAP !== '1') throw new Error('Integration tests require the isolated local profile.')
   payload = await getPayload({ config, key: 'wp-import-media-tests' })
   await purge()
-  python('-c', builder, zip)
-  chmodSync(zip, 0o600)
-  writeFileSync(planFile, JSON.stringify(plan), { mode: 0o600 })
-  python(join(import.meta.dir, '../../web/tools/kinsta-media-extract.py'), zip, planFile, media)
+  prepareMedia()
 })
 afterAll(async () => {
   await purge()
