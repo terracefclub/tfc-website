@@ -27,7 +27,7 @@ loads existing component fixture state.
 When building an exported source archive without Git metadata, set
 `TERRACE_RELEASE_REVISION` to its full reviewed commit SHA and `SOURCE_DATE_EPOCH`
 to that commit's integer Unix timestamp. The CI jobs use their own commit metadata.
-The Linux Node 24.21.0/Bun 1.4.4 pins are in `runtime.json`. GNU tar is required.
+The Linux Node 24.22.3/Bun 1.4.4 pins are in `runtime.json`. GNU tar is required.
 
 The two independent flat-root archives are named
 `terrace-{web,cms}-<revision>-linux-x64-gnu.tar.gz`. Each has a checksum sidecar;
@@ -183,7 +183,7 @@ nothing has been run on a real host.
 
 ### Why this packaging
 
-The CMS bundle already requires Node 24.21.0, and the tools' code needs nothing else:
+The CMS bundle already requires Node 24.22.3, and the tools' code needs nothing else:
 their only Bun-specific construct is `import.meta.main` (no `Bun.*` API, no `bun:`
 module, no Bun-only package). Alternatives considered and rejected:
 

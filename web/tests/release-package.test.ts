@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { copyTree, fileManifest, stageRelease, validateRuntime, type Runtime } from '../../tools/release/package'
 
-const runtime: Runtime = { node: '24.21.0', bun: '1.4.4', platform: 'linux', arch: 'x64', libc: 'glibc', nodeAbi: '137' }
+const runtime: Runtime = { node: '24.22.3', bun: '1.4.4', platform: 'linux', arch: 'x64', libc: 'glibc', nodeAbi: '137' }
 const revision = 'a'.repeat(40)
 function tree() { return mkdtempSync(join(tmpdir(), 'terrace-release-test-')) }
 function file(root: string, name: string, body = 'synthetic compiled code') {
