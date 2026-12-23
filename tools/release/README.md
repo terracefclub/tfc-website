@@ -27,7 +27,7 @@ loads existing component fixture state.
 When building an exported source archive without Git metadata, set
 `TERRACE_RELEASE_REVISION` to its full reviewed commit SHA and `SOURCE_DATE_EPOCH`
 to that commit's integer Unix timestamp. The CI jobs use their own commit metadata.
-The Linux Node 24.22.3/Bun 1.4.4 pins are in `runtime.json`. GNU tar is required.
+The Linux Node 24.22.3/Bun 1.4.5 pins are in `runtime.json`; the Bun pin must equal what the component dev shells provide (checked by `web/tests/release-package.test.ts`). GNU tar is required.
 
 The two independent flat-root archives are named
 `terrace-{web,cms}-<revision>-linux-x64-gnu.tar.gz`. Each has a checksum sidecar;

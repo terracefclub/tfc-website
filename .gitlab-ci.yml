@@ -9,7 +9,7 @@ web:
     - if: '$CI_COMMIT_BRANCH == "dev"'
     - if: '$CI_COMMIT_BRANCH == "prod"'
   script:
-    - npm install --prefix /tmp/terrace-bun --no-save bun@1.4.4
+    - npm install --prefix /tmp/terrace-bun --no-save bun@1.4.5
     - export PATH="/tmp/terrace-bun/node_modules/.bin:$PATH"
     - cd web
     - bun install --frozen-lockfile
@@ -44,7 +44,7 @@ cms:
     - if: '$CI_COMMIT_BRANCH == "dev"'
     - if: '$CI_COMMIT_BRANCH == "prod"'
   script:
-    - npm install --prefix /tmp/terrace-bun --no-save bun@1.4.4
+    - npm install --prefix /tmp/terrace-bun --no-save bun@1.4.5
     - export PATH="/tmp/terrace-bun/node_modules/.bin:$PATH"
     - cd cms
     - bun install --frozen-lockfile
@@ -60,7 +60,7 @@ cms:
 
 identity-policy:
   stage: verify
-  image: oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a
+  image: oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH == "dev"'

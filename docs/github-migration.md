@@ -48,8 +48,8 @@ default `dev`. Retain the original GitLab SHA links and protected old/new map.
 web frozen install/check/test/build/release packaging; CMS frozen install and the
 unchanged `cms/tools/ci.ts` with the same PostgreSQL17.11 digest (migration,
 bootstrap, production release and extracted-release HTTP tests); and identity
-policy tests in the same Bun1.4.4 Alpine digest. Web/CMS retain their Node24.21
-container digest and Bun1.4.4. Checkout and artifact actions use full commit SHAs.
+policy tests in the same Bun1.4.5 Alpine digest. Web/CMS retain their Node24.21
+container digest and Bun1.4.5. Checkout and artifact actions use full commit SHAs.
 The checked-out Git revision/date feed the existing release metadata variables.
 Release artifacts retain the seven-day expiry and exact secret-free file patterns;
 private build logs and runtime fixtures are excluded.

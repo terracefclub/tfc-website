@@ -5,9 +5,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { copyTree, fileManifest, stageRelease, validateRuntime, type Runtime } from '../../tools/release/package'
 
-const runtime: Runtime = { node: '24.22.3', bun: '1.4.4', platform: 'linux', arch: 'x64', libc: 'glibc', nodeAbi: '137' }
+const runtime: Runtime = { node: '24.22.3', bun: '1.4.5', platform: 'linux', arch: 'x64', libc: 'glibc', nodeAbi: '137' }
 const revision = 'a'.repeat(40)
 function tree() { return mkdtempSync(join(tmpdir(), 'terrace-release-test-')) }
+test('the release Bun pin is the Bun that runs these tests (dev shell and CI), so no local override is needed', () => {
+  const pins = JSON.parse(readFileSync(new URL('../../tools/release/runtime.json', import.meta.url), 'utf8'))
+  expect(pins.bun).toBe(Bun.version)
+})
+
 function file(root: string, name: string, body = 'synthetic compiled code') {
   const parts = name.split('/'); parts.pop()
   mkdirSync(join(root, ...parts), { recursive: true })
