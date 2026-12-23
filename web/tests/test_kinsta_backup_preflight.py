@@ -189,6 +189,12 @@ class KinstaMediaExtractTest(unittest.TestCase):
         self.assertEqual(self.run_tool([(1, {"mimeType": "image/png", "sourceFile": name})], {UPLOADS + name: PNG}).returncode, 0)
         self.assertRegex(self.manifest()["files"][0]["name"], r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,119}$")
 
+    def test_names_stay_servable_by_the_website(self):
+        names = ["_dsc1.png", "reunion..photo.png", "\u00e9.png"]
+        docs = [(i + 1, {"mimeType": "image/png", "sourceFile": name}) for i, name in enumerate(names)]
+        self.assertEqual(self.run_tool(docs, {UPLOADS + name: PNG for name in names}).returncode, 0)
+        self.assertEqual([item["name"] for item in self.manifest()["files"]], ["dsc1.png", "reunion.photo.png", "3.png"])
+
     def test_refuses_an_existing_or_checkout_output(self):
         docs = [(1, {"mimeType": "image/png", "sourceFile": "a.png"})]
         members = {UPLOADS + "a.png": PNG}
