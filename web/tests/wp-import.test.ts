@@ -317,6 +317,10 @@ describe('reconciliation report', () => {
       .toBe('<a href="/api/media/file/a.png">a</a><img alt="x" src="/api/media/file/a.png">');
     for (const kept of ['<a href="https://elsewhere.invalid/wp-content/uploads/2024/a%20b.png">a</a>', '<img src="/wp-content/uploads/2024/other.png">',
       '<p>/wp-content/uploads/2024/a%20b.png</p>', '<a href="/wp-content/uploads/%E0%A4%A">bad</a>']) expect(rewrite(kept)).toBe(kept);
+    // A large upload is stored as `-scaled`, while its derivatives and original keep the plain name.
+    held.set('2024/big-scaled.jpg', '/api/media/file/big-scaled.jpg');
+    expect(rewrite('<img src="/wp-content/uploads/2024/big-300x200.jpg"><a href="/wp-content/uploads/2024/big.jpg">b</a>'))
+      .toBe('<img src="/api/media/file/big-scaled.jpg"><a href="/api/media/file/big-scaled.jpg">b</a>');
   });
 });
 

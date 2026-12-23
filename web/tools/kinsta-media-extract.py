@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from urllib.parse import unquote, urlsplit
 import zipfile
@@ -105,8 +106,10 @@ def extract(zip_path, plan_path, out):
             stored = f"{wp_id}{TYPES[mime][0]}"
             with open(os.open(out / stored, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
                 handle.write(content)
-            name = "".join(c if c.isascii() and (c.isalnum() or c in "._-") else "-" for c in parts[-1])[-120:].lstrip(".-")
-            files.append({"wpId": wp_id, "file": stored, "name": name or stored, "mimeType": mime,
+            # The website drops media URLs whose name starts with punctuation or holds "..", so neither may be stored.
+            safe = "".join(c if c.isascii() and (c.isalnum() or c in "._-") else "-" for c in parts[-1])
+            name = re.sub(r"\.{2,}", ".", safe)[-120:].lstrip("._-")
+            files.append({"wpId": wp_id, "file": stored, "name": name if "." in name else stored, "mimeType": mime,
                           "bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()})
     manifest = {"schemaVersion": 1, "kind": "wp-import-media-manifest", "planSha256": plan["planSha256"],
                 "archiveSha256": report["sha256"], "files": files, "skipped": skipped}
