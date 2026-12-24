@@ -19,8 +19,9 @@ const stamp = crypto.randomUUID().slice(0, 6)
 const runId = (name: string) => `wpimport-menus-${stamp}-${name}`
 const applied = runId('apply'), imported = runId('menus')
 
+const purgeMenus = () => payload.delete({ collection: 'menus', where: { id: { exists: true } }, overrideAccess: true })
 async function purge() {
-  await payload.delete({ collection: 'menus', where: { id: { exists: true } }, overrideAccess: true })
+  await purgeMenus()
   for (const collection of ['redirects', 'events', 'newsletters', 'posts', 'pages', 'initiatives', 'media'] as const) {
     await payload.delete({ collection, where: { wpId: { exists: true } }, overrideAccess: true })
   }
@@ -127,6 +128,22 @@ describe('menu import', () => {
     expect(outline((await menus())[0].items)).toEqual(before) // all three levels survive the restore
   })
 
+  test('a dropped parent keeps its whole submenu, a menu in two places takes the header, and a draft link protects its page', async () => {
+    const item = (wpId: number, parent: number | null, path?: string) => ({ wpId, parent, order: wpId, title: `Item ${wpId}`, ...(path ? { path } : { unresolved: 'taxonomy' }) })
+    const extra = { ...settings, menus: [{ termId: 14, name: 'Hoisted', locations: ['mobile-menu', 'footer-menu', 'secondary-menu'], items: [
+      { ...item(1, null), title: '' }, item(2, 1, '/events'), item(3, 2, '/about'),
+    ] }] }
+    await purgeMenus()
+    const report = await importMenus(payload, plan, extra, { runId: runId('hoist') })
+    expect(report.menus[0]).toMatchObject({ location: 'footer-primary', items: 2, unusedLocations: ['mobile-menu', 'secondary-menu'] })
+    expect(outline((await menus())[0].items)).toEqual(['Item 2 [path /events/]', '  Item 3 [path /about/]'])
+    const live = await payload.create({ collection: 'menus', data: { name: 'Manual', _status: 'published' } as never, overrideAccess: true })
+    await payload.update({ collection: 'menus', id: live.id, draft: true, overrideAccess: true, data: { items: [{ label: 'History', type: 'page', page: await pageId(1006) }] } as never })
+    expect((await rollback(payload, applied, { discardEdits: true })).refusals.map(entry => entry.reason)).toContain('referenced-by-other-documents')
+    await purgeMenus()
+    await importMenus(payload, plan, settings, { runId: runId('restore') })
+  })
+
   test('the website reads a published menu and hides links to unpublished pages', async () => {
     const main = (await menus())[0]
     await payload.update({ collection: 'menus', id: main.id, data: { _status: 'published' }, overrideAccess: true })
@@ -148,7 +165,7 @@ describe('menu import', () => {
     const early = await rollback(payload, applied, { discardEdits: true })
     expect(early.ok).toBe(false)
     expect(early.refusals.map(item => item.reason)).toContain('referenced-by-other-documents')
-    const undone = await rollback(payload, imported, { discardEdits: true })
+    const undone = await rollback(payload, runId('restore'), { discardEdits: true })
     expect(undone).toMatchObject({ ok: true, deleted: 3 })
     expect(await menus()).toHaveLength(0)
   })

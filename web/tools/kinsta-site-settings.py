@@ -192,14 +192,14 @@ def target_of(meta, hosts, redirects, by_path, planned):
 
 
 def locations_from(rows):
-    """Menu term ID to theme location, from the active theme's mods. Nothing else in that option is read."""
+    """Menu term ID to its theme locations, from the active theme's mods. Nothing else in that option is read."""
     options = {row.get("option_name"): row.get("option_value") for row in rows}
     try:
         mods = unserialize((options.get("theme_mods_" + (options.get("stylesheet") or "")) or "").encode())
         chosen = {}
         for location, term in mods["nav_menu_locations"].items():
             if int(term) > 0:
-                chosen.setdefault(int(term), str(location)[:60])
+                chosen.setdefault(int(term), []).append(str(location)[:60])
         return chosen
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
         return {}
@@ -221,7 +221,7 @@ def menus_from(tables, plan):
             meta.setdefault(row["post_id"], {})[row["meta_key"]] = row.get("meta_value")
     located = locations_from(tables["options"])
     result = {key: {"termId": int(term["term_id"]), "name": term["name"], "slug": term["slug"],
-                    **({"location": located[int(term["term_id"])]} if int(term["term_id"]) in located else {}),
+                    **({"locations": located[int(term["term_id"])]} if int(term["term_id"]) in located else {}),
                     "items": []} for key, term in menus.items()}
     for row in tables["posts"]:
         if row.get("post_type") != "nav_menu_item" or row.get("post_status") != "publish" or row.get("ID") not in member:

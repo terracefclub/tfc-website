@@ -8,7 +8,8 @@
   {#if item.href}
     <a href={item.href} rel={item.external ? 'noopener noreferrer' : undefined} onclick={onselect}>{item.label}</a>
   {:else}
-    <span class="nav-heading">{item.label}</span>
+    <!-- A button so keyboard users can reach it, which opens its submenu. -->
+    <button type="button" class="nav-heading">{item.label}</button>
   {/if}
   {#if item.children.length}
     <div class="nav-sub"><NavTree items={item.children} {onselect} /></div>

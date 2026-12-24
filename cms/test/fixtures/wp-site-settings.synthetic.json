@@ -2,13 +2,15 @@
   "schemaVersion": 1,
   "kind": "wp-site-settings",
   "planSha256": "5fc394348220f797cdf6d5ed3e9e2c67a134493add0666aebff0e167790975c7",
-  "archiveSha256": "948f5955293217c7abba340294cf793e291c4fdb0a0c38c2684b95419e685504",
+  "archiveSha256": "354287fa23e0ac31b213856ae7157424dce2df819fc1041c71d5eb5dc0129e8c",
   "menus": [
     {
       "termId": 12,
       "name": "Footer links",
       "slug": "footer-links",
-      "location": "footer-menu",
+      "locations": [
+        "footer-menu"
+      ],
       "items": [
         {
           "wpId": 9011,
@@ -39,7 +41,9 @@
       "termId": 11,
       "name": "Main menu",
       "slug": "main-menu",
-      "location": "primary-menu",
+      "locations": [
+        "primary-menu"
+      ],
       "items": [
         {
           "wpId": 9001,

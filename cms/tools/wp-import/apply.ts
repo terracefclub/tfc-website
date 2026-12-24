@@ -464,8 +464,12 @@ export async function rollback(payload: Payload, runId: string, options: Rollbac
         }
         // A menu outside this run that links to a page this run created would be left with an empty link.
         if (row.action === 'created' && row.collection === 'pages') {
-          const linking = await payload.find({ collection: 'menus', where: { or: ['items.page', 'items.children.page', 'items.children.subitems.page'].map(field => ({ [field]: { equals: row.docId } })) }, limit: 100, pagination: false, depth: 0, overrideAccess: true, req })
-          for (const other of linking.docs as unknown as Doc[]) if (!touchedHere.has(`menus:${other.id}`)) refuse(label, 'referenced-by-other-documents')
+          // Both the live rows and the newest drafts: a pending draft of a published menu links pages too.
+          const where = { or: ['items.page', 'items.children.page', 'items.children.subitems.page'].map(field => ({ [field]: { equals: row.docId } })) }
+          for (const draft of [false, true]) {
+            const linking = await payload.find({ collection: 'menus', where, draft, limit: 100, pagination: false, depth: 0, overrideAccess: true, req })
+            if ((linking.docs as unknown as Doc[]).some(other => !touchedHere.has(`menus:${other.id}`))) { refuse(label, 'referenced-by-other-documents'); break }
+          }
         }
         if (row.action === 'created' && row.collection === 'media') {
           for (const [collection, fields] of Object.entries(refFields)) for (const field of fields) {

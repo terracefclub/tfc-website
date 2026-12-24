@@ -10,7 +10,7 @@ import { byWpId, claimRun, inTransaction, latestOf, newRunId, runIdPattern, stam
 
 export type MenuItem = { label: string; type: 'page' | 'path' | 'url' | 'heading'; page?: string | number; path?: string; url?: string; children?: MenuItem[]; subitems?: MenuItem[] }
 export type ItemFinding = { menu: number; item: number; label: string; reason: string; outcome: 'dropped' | 'heading' | 'moved' | 'kept' }
-export type MenuOutcome = { wpId: number; name: string; location?: string; action: 'created' | 'updated' | 'skipped' | 'failed'; reason?: string; items: number }
+export type MenuOutcome = { wpId: number; name: string; location?: string; action: 'created' | 'updated' | 'skipped' | 'failed'; reason?: string; items: number; unusedLocations?: string[] }
 export type MenusReport = {
   schemaVersion: 1; kind: 'wp-import-menus-report'; mode: 'dry-run' | 'apply'; runId: string | null; planSha256: string; writes: boolean
   counts: { menus: number; created: number; updated: number; skipped: number; failed: number; items: number; dropped: number; headings: number; moved: number; kept: number }
@@ -18,7 +18,7 @@ export type MenusReport = {
 }
 
 type SourceItem = { wpId: number; parent: number | null; order: number; title: string; path?: string; url?: string; unresolved?: string; oldUrl?: string }
-type SourceMenu = { termId: number; name: string; location?: string; items: SourceItem[] }
+type SourceMenu = { termId: number; name: string; locations?: string[]; items: SourceItem[] }
 
 /** WordPress theme locations that have an equivalent here; any other menu is imported without a location. */
 const themeLocations: Record<string, typeof menuLocations[number]> = { 'primary-menu': 'header', 'footer-menu': 'footer-primary', 'secondary-menu': 'footer-secondary' }
@@ -30,7 +30,7 @@ const optionalString = (value: unknown) => value === undefined || typeof value =
 function sourceMenus(input: unknown, plan: Plan): SourceMenu[] {
   if (!isObject(input) || input.kind !== 'wp-site-settings' || input.schemaVersion !== 1 || input.planSha256 !== plan.planSha256 || !Array.isArray(input.menus) || input.menus.length > 100) return invalid()
   return input.menus.map(menu => {
-    if (!isObject(menu) || !Number.isSafeInteger(menu.termId) || (menu.termId as number) <= 0 || typeof menu.name !== 'string' || !optionalString(menu.location) || !Array.isArray(menu.items) || menu.items.length > 1000) return invalid()
+    if (!isObject(menu) || !Number.isSafeInteger(menu.termId) || (menu.termId as number) <= 0 || typeof menu.name !== 'string' || !(menu.locations === undefined || Array.isArray(menu.locations) && menu.locations.every(value => typeof value === 'string')) || !Array.isArray(menu.items) || menu.items.length > 1000) return invalid()
     for (const item of menu.items) {
       if (!isObject(item) || !Number.isSafeInteger(item.wpId) || !Number.isSafeInteger(item.order) || !(item.parent === null || Number.isSafeInteger(item.parent)) || typeof item.title !== 'string' || !['path', 'url', 'unresolved', 'oldUrl'].every(key => optionalString(item[key]))) return invalid()
     }
@@ -73,6 +73,8 @@ async function resolveLink(payload: Payload, plan: Plan, item: SourceItem): Prom
   return sitePath.test(linked) && linked.length <= 500 ? { type: 'path', path: linked, warning } : { reason: 'unsupported-path' }
 }
 
+type Node = Omit<MenuItem, 'children' | 'subitems'> & { nested: Node[] }
+
 /** Orders items by WordPress menu order and nests them; broken or too-deep nesting is flattened and reported. */
 async function buildItems(payload: Payload, plan: Plan, menu: SourceMenu, findings: ItemFinding[]): Promise<MenuItem[]> {
   const sorted = [...menu.items].sort((a, b) => a.order - b.order || a.wpId - b.wpId)
@@ -88,8 +90,8 @@ async function buildItems(payload: Payload, plan: Plan, menu: SourceMenu, findin
     if (cursor !== null) note(item, byId.has(cursor) ? 'parent-cycle' : 'parent-missing', 'moved')
     parentOf.set(item.wpId, cursor === null ? item.parent : null)
   }
-  const build = async (parent: number | null, level: number): Promise<MenuItem[]> => {
-    const out: MenuItem[] = []
+  const build = async (parent: number | null, level: number): Promise<Node[]> => {
+    const out: Node[] = []
     for (const item of sorted.filter(candidate => parentOf.get(candidate.wpId) === parent)) {
       // At the deepest level, descendants become siblings that follow their parent.
       const deeper = await build(item.wpId, Math.min(level + 1, menuDepth))
@@ -100,12 +102,12 @@ async function buildItems(payload: Payload, plan: Plan, menu: SourceMenu, findin
         const heading = !!name && children.length > 0
         // A "#" item that only opens a submenu is a heading by design, not a loss.
         if (!(heading && link.reason === 'placeholder')) note(item, link.reason, heading ? 'heading' : 'dropped')
-        if (heading) out.push({ label: name, type: 'heading', [menuLevels[level]]: children })
+        if (heading) out.push({ label: name, type: 'heading', nested: children })
         else out.push(...children) // a dropped parent must not take its submenu with it
       } else {
         const { warning, ...target } = link
         if (warning) note(item, warning, 'kept')
-        out.push({ label: name, ...target, ...(children.length ? { [menuLevels[level]]: children } : {}) })
+        out.push({ label: name, ...target, nested: children })
       }
       if (level === menuDepth) {
         for (const child of sorted.filter(candidate => parentOf.get(candidate.wpId) === item.wpId)) note(child, 'nesting-too-deep', 'moved')
@@ -114,7 +116,9 @@ async function buildItems(payload: Payload, plan: Plan, menu: SourceMenu, findin
     }
     return out
   }
-  return build(null, 1)
+  const named = (nodes: Node[], level: number): MenuItem[] => nodes.map(({ nested, ...item }) =>
+    nested.length ? { ...item, [menuLevels[level]]: named(nested, level + 1) } : item)
+  return named(await build(null, 1), 1)
 }
 
 const present = (value: unknown) => value === null || value === undefined || value === '' ? undefined : value
@@ -153,7 +157,11 @@ export async function importMenus(payload: Payload, planInput: unknown, settings
       const items = await buildItems(payload, plan, menu, report.findings)
       const count = (list: MenuItem[]): number => list.reduce((total, item) => total + 1 + count(item.children ?? item.subitems ?? []), 0)
       outcome.items = count(items)
-      const wantedLocation = menu.location && Object.hasOwn(themeLocations, menu.location) ? themeLocations[menu.location] : undefined
+      // A menu has one place here: the first theme location with an equivalent wins, header first. The rest are reported.
+      const used = Object.keys(themeLocations).find(name => menu.locations?.includes(name))
+      const wantedLocation = used ? themeLocations[used] : undefined
+      const unused = (menu.locations ?? []).filter(name => name !== used)
+      if (unused.length) outcome.unusedLocations = unused
       // The content hash is of the source mapping, so a location that is taken today does not look like a source change later.
       const contentHash = menuHash({ wpId: menu.termId, name: outcome.name, location: wantedLocation, items })
       const existing = await byWpId(payload, 'menus', menu.termId)

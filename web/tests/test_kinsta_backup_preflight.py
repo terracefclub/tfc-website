@@ -276,7 +276,7 @@ class KinstaSiteSettingsTest(unittest.TestCase):
         self.assertNotIn(SECRET.decode(), out.read_text() + result.stdout)
         data = json.loads(out.read_text())
         menu, = data["menus"]
-        self.assertEqual((menu["termId"], menu.get("location")), (1, None))
+        self.assertEqual((menu["termId"], menu.get("locations")), (1, None))
         self.assertEqual([(i["wpId"], i["title"], i["parent"], i.get("path"), i.get("url")) for i in menu["items"]], [
             (11, "Pay; (dues)", 10, None, "https://pay.invalid/it's?a=1"),
             (10, "About us", None, "/pages/about-us", None),

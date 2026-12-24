@@ -1,4 +1,5 @@
 /* Loaded only when an editor has published a menu, so the built-in pages stay small. */
+.nav-heading { border: 0; padding: 0; background: none; color: inherit; font-family: inherit; text-align: left; cursor: default; }
 .site-header nav .nav-heading { font-size: 14px; font-weight: 800; }
 .nav-group { position: relative; }
 .nav-group > .nav-sub { display: none; position: absolute; top: 100%; left: -12px; min-width: 210px; padding: 8px 12px; background: #fbf7eb; border: 2px solid #173f32; z-index: 20; }
