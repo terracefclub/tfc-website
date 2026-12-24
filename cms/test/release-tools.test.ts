@@ -280,4 +280,31 @@ describe.skipIf(!release)('packaged operator tools', () => {
     expect(relative.err.trim()).toBe('Give the plan file as an absolute path.')
     for (const output of [dry, applied, again, back]) expect(output.out + output.err).not.toContain(privateDirectory)
   }, 120_000)
+
+  test('importer: the synthetic menus run through the packaged entry: apply the plan, import the menus, roll both back', async () => {
+    const plan = join(privateDirectory, 'menus-plan.json'), settings = join(privateDirectory, 'site-settings.json')
+    for (const [name, target] of [['wp-import-plan.synthetic.json', plan], ['wp-site-settings.synthetic.json', settings]]) {
+      copyFileSync(join(cms, 'test/fixtures', name), target)
+      chmodSync(target, 0o600)
+    }
+    const applyId = `wpimport-packaged-pages-${suffix}`, menusId = `wpimport-packaged-menus-${suffix}`
+    const count = async () => Number((await q(`SELECT count(*)::int AS n FROM menus`)).rows[0].n)
+    const before = await count()
+    const tool = async (args: string[]) => {
+      const result = await bin('wp-import', [...args, ...nonlocal], host())
+      expect([result.code, result.err]).toEqual([0, ''])
+      expect(result.out).not.toContain(privateDirectory)
+      return summaryOf(result.out)
+    }
+    await tool(['apply', '--plan', plan, '--run-id', applyId, '--confirm-production'])
+    const menus = ['menus', '--plan', plan, '--settings', settings]
+    expect((await tool([...menus, '--dry-run'])).counts).toMatchObject({ menus: 3, created: 3, failed: 0 })
+    expect(await count()).toBe(before)
+    expect((await tool([...menus, '--report', report(), '--run-id', menusId, '--confirm-production'])).counts).toMatchObject({ menus: 3, created: 3, failed: 0 })
+    expect(await count()).toBe(before + 3)
+    expect((await tool([...menus, '--confirm-production'])).counts).toMatchObject({ created: 0, updated: 0, skipped: 3, failed: 0 })
+    expect(await tool(['rollback', '--run', menusId, '--confirm-production'])).toMatchObject({ ok: true, deleted: 3 })
+    expect(await count()).toBe(before)
+    expect(await tool(['rollback', '--run', applyId, '--confirm-production'])).toMatchObject({ ok: true, refusals: [] })
+  }, 120_000)
 })

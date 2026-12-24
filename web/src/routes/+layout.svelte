@@ -1,5 +1,6 @@
 <script lang="ts">
   import '../app.css';
+  import NavGroup from '$lib/components/NavGroup.svelte';
   import NavTree from '$lib/components/NavTree.svelte';
   import type { LayoutData } from './$types';
   export let data: LayoutData;
@@ -55,7 +56,7 @@
       {#if data.navigation?.header}
         {#each data.navigation?.header as item}
           {#if item.children.length}
-            <div class="nav-group"><NavTree items={[item]} onselect={() => menuOpen = false} /></div>
+            <NavGroup {item} onselect={() => menuOpen = false} />
           {:else}
             <NavTree items={[item]} onselect={() => menuOpen = false} />
           {/if}

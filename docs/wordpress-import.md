@@ -523,3 +523,15 @@ Editors manage them under **Menus**: ordered items (drag to reorder), up to thre
 site, an external `http(s)`, `mailto` or `tel` address, or being a heading. One menu per location. The website shows published
 menus only and caches them for a minute per server process. A location with no published menu, or a CMS outage with nothing
 cached, shows the built-in links; the "Support Terrace" button and the footer email address are always there.
+A header item with sub-items has its own toggle button (Enter, Space or tap opens it; Escape closes it); the lower two levels show
+together. Without JavaScript the submenu opens on hover or focus.
+
+`cms/tools/test-menus-browser.ts` checks the admin editor and the website in Chromium (desktop, keyboard only, an emulated touch
+phone, no JavaScript). It deletes every menu in the local database and is not part of CI. From a clean checkout:
+
+```sh
+cd web && direnv exec . bun install --frozen-lockfile && direnv exec . bun run build
+cd ../cms && direnv exec . bun install --frozen-lockfile && direnv exec . tools/local-up
+direnv exec . tools/with-local bun run migrate && direnv exec . tools/with-local bun run bootstrap:local
+direnv exec . tools/with-local bun tools/test-menus-browser.ts
+```

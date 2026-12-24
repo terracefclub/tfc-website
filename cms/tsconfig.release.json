@@ -8,6 +8,7 @@
     "tools/local-preview.ts",
     "tools/migrate-media-directory.ts",
     "tools/test-editorial-browser.ts",
+    "tools/test-menus-browser.ts",
     "tools/test-reports-browser.ts",
     "tools/test-release-media.ts",
     "../tools/release/**/*.ts",
