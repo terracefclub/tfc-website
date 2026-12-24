@@ -276,6 +276,7 @@ class KinstaSiteSettingsTest(unittest.TestCase):
         self.assertNotIn(SECRET.decode(), out.read_text() + result.stdout)
         data = json.loads(out.read_text())
         menu, = data["menus"]
+        self.assertEqual((menu["termId"], menu.get("location")), (1, None))
         self.assertEqual([(i["wpId"], i["title"], i["parent"], i.get("path"), i.get("url")) for i in menu["items"]], [
             (11, "Pay; (dues)", 10, None, "https://pay.invalid/it's?a=1"),
             (10, "About us", None, "/pages/about-us", None),
@@ -296,6 +297,30 @@ class KinstaSiteSettingsTest(unittest.TestCase):
         self.assertEqual(data["skipped"], [{"option": "et_divi", "reason": "unreadable"}])
         self.assertEqual((data["redirectRules"], data["skippedRedirectRules"]),
                          ([{"source": "/old", "target": "/new", "code": 301}], 1))
+
+
+class KinstaMenusFixtureTest(unittest.TestCase):
+    """The committed settings file the CMS menu tests import is exactly what the tool reads from the synthetic dump."""
+
+    def test_synthetic_menus_dump_reproduces_the_committed_settings(self):
+        fixtures = TOOL.parent.parent / "tests" / "fixtures" / "wp-import"
+        committed = TOOL.parent.parent.parent / "cms" / "test" / "fixtures" / "wp-site-settings.synthetic.json"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            archive, plan, out = root / "backup.zip", root / "plan.json", root / "settings.json"
+            with zipfile.ZipFile(archive, "w") as handle:
+                handle.writestr("site.sql", (fixtures / "menus.sql").read_text())
+                handle.writestr("public/wp-load.php", b"<?php /* never executed */")
+                handle.writestr("public/wp-content/uploads/a.png", b"synthetic")
+            archive.chmod(0o600)
+            plan.write_bytes((committed.parent / "wp-import-plan.synthetic.json").read_bytes())
+            plan.chmod(0o600)
+            result = subprocess.run([sys.executable, "-B", TOOL.parent / "kinsta-site-settings.py", archive, plan, out],
+                                    capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data, expected = json.loads(out.read_text()), json.loads(committed.read_text())
+        data.pop("archiveSha256"), expected.pop("archiveSha256")
+        self.assertEqual(data, expected)
 
 
 if __name__ == "__main__":

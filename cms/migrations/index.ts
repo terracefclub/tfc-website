@@ -10,6 +10,7 @@ import * as migration_20261119_045216_mirrored_at from './20261119_045216_mirror
 import * as migration_20261119_052852_invitation_link from './20261119_052852_invitation_link';
 import * as migration_20261119_063012_link_indexes from './20261119_063012_link_indexes';
 import * as migration_20261119_165021_roster_journal from './20261119_165021_roster_journal';
+import * as migration_20261224_150132_menus from './20261224_150132_menus';
 
 export const migrations = [
   {
@@ -70,6 +71,11 @@ export const migrations = [
   {
     up: migration_20261119_165021_roster_journal.up,
     down: migration_20261119_165021_roster_journal.down,
-    name: '20261119_165021_roster_journal'
+    name: '20261119_165021_roster_journal',
+  },
+  {
+    up: migration_20261224_150132_menus.up,
+    down: migration_20261224_150132_menus.down,
+    name: '20261224_150132_menus'
   },
 ];

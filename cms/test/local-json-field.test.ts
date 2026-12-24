@@ -40,7 +40,7 @@ test('each accessible JSON or code field resolves to the first-party admin contr
     expect(field.admin?.components?.Field).toBe(localJSONField)
   }
   expect(fields.sort()).toEqual([
-    'events.wpReviewFlags', 'initiatives.wpReviewFlags', 'media.wpReviewFlags', 'newsletters.wpReviewFlags',
+    'events.wpReviewFlags', 'initiatives.wpReviewFlags', 'media.wpReviewFlags', 'menus.wpReviewFlags', 'newsletters.wpReviewFlags',
     'pages.categories', 'pages.tags', 'pages.wpReviewFlags', 'payload-preferences.value',
     'posts.categories', 'posts.tags', 'posts.wpReviewFlags', 'roster-runs.counts',
     'wp-import-journal.preImage', 'wp-import-runs.counts',

@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "kind": "wp-site-settings",
+  "planSha256": "5fc394348220f797cdf6d5ed3e9e2c67a134493add0666aebff0e167790975c7",
+  "archiveSha256": "948f5955293217c7abba340294cf793e291c4fdb0a0c38c2684b95419e685504",
+  "menus": [
+    {
+      "termId": 12,
+      "name": "Footer links",
+      "slug": "footer-links",
+      "location": "footer-menu",
+      "items": [
+        {
+          "wpId": 9011,
+          "parent": null,
+          "order": 1,
+          "title": "A Club Story",
+          "path": "/news/club-story-2004"
+        },
+        {
+          "wpId": 9012,
+          "parent": null,
+          "order": 2,
+          "title": "Draft story",
+          "unresolved": "no-public-route",
+          "targetWpId": 2005
+        },
+        {
+          "wpId": 9013,
+          "parent": null,
+          "order": 3,
+          "title": "Old path",
+          "unresolved": "no-new-path",
+          "oldUrl": "https://princetonterraceclub.org/nothing-here/"
+        }
+      ]
+    },
+    {
+      "termId": 11,
+      "name": "Main menu",
+      "slug": "main-menu",
+      "location": "primary-menu",
+      "items": [
+        {
+          "wpId": 9001,
+          "parent": null,
+          "order": 1,
+          "title": "About",
+          "path": "/about"
+        },
+        {
+          "wpId": 9002,
+          "parent": 9001,
+          "order": 2,
+          "title": "Our history",
+          "path": "/pages/history"
+        },
+        {
+          "wpId": 9003,
+          "parent": 9002,
+          "order": 3,
+          "title": "Dues &amp; fees",
+          "path": "/pages/dues"
+        },
+        {
+          "wpId": 9004,
+          "parent": 9003,
+          "order": 4,
+          "title": "Deep link",
+          "url": "https://deep.example.invalid/"
+        },
+        {
+          "wpId": 9005,
+          "parent": null,
+          "order": 5,
+          "title": "Events",
+          "unresolved": "no-new-path",
+          "oldUrl": "https://princetonterraceclub.org/events/"
+        },
+        {
+          "wpId": 9006,
+          "parent": null,
+          "order": 6,
+          "title": "More",
+          "unresolved": "placeholder"
+        },
+        {
+          "wpId": 9007,
+          "parent": 9006,
+          "order": 7,
+          "title": "Shop",
+          "url": "https://shop.example.invalid/store?ref=menu"
+        },
+        {
+          "wpId": 9008,
+          "parent": 9006,
+          "order": 8,
+          "title": "Write to us",
+          "url": "mailto:club@example.invalid"
+        },
+        {
+          "wpId": 9009,
+          "parent": null,
+          "order": 9,
+          "title": "Deleted page",
+          "unresolved": "not-in-plan",
+          "targetWpId": 999999
+        },
+        {
+          "wpId": 9010,
+          "parent": 424242,
+          "order": 10,
+          "title": "Orphan",
+          "path": "/pages/dues"
+        }
+      ]
+    },
+    {
+      "termId": 13,
+      "name": "Spare",
+      "slug": "spare",
+      "items": [
+        {
+          "wpId": 9014,
+          "parent": null,
+          "order": 1,
+          "title": "Anchor",
+          "path": "/pages/history#board"
+        }
+      ]
+    }
+  ],
+  "settings": {
+    "blogname": "Synthetic Terrace"
+  },
+  "redirectRules": [],
+  "skipped": [],
+  "skippedRedirectRules": 0
+}

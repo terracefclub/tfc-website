@@ -1,0 +1,13 @@
+/* Loaded only when an editor has published a menu, so the built-in pages stay small. */
+.site-header nav .nav-heading { font-size: 14px; font-weight: 800; }
+.nav-group { position: relative; }
+.nav-group > .nav-sub { display: none; position: absolute; top: 100%; left: -12px; min-width: 210px; padding: 8px 12px; background: #fbf7eb; border: 2px solid #173f32; z-index: 20; }
+.nav-group:hover > .nav-sub, .nav-group:focus-within > .nav-sub { display: block; }
+.nav-group .nav-sub a, .nav-group .nav-sub .nav-heading { display: block; padding: 7px 0; }
+.nav-group .nav-sub .nav-sub { padding-left: 14px; }
+.footer-grid .nav-heading { display: block; margin: 0 0 13px; font-weight: 800; font-size: 15px; }
+.footer-grid .nav-sub { padding-left: 14px; }
+@media (max-width: 900px) {
+  .site-header nav .nav-heading { display: block; padding: 14px 4px; font-size: 16px; }
+  .nav-group > .nav-sub { display: block; position: static; border: 0; padding: 0 0 0 18px; }
+}

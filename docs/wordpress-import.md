@@ -143,7 +143,7 @@ export updates only what changed.
 | `project` | Initiatives | Summary from the excerpt. |
 | `attachment` | Media, **reference only** | `sourceUrl`, `sourceFile`, alt, caption, mime (from extension), width/height from attachment metadata. No bytes, never public. |
 | venues, organizers | folded into Events | Not standalone documents (reason `embedded-in-events-not-standalone`). |
-| nav menu items, Divi layouts, custom CSS, global styles | unmapped | Reasons `menus-need-database-backup-or-review`, `divi-layout-library-not-imported`, `theme-styles-not-imported`. |
+| nav menu items, Divi layouts, custom CSS, global styles | unmapped (menus come from the [SQL dump](#importing-the-menus)) | Reasons `menus-need-database-backup-or-review`, `divi-layout-library-not-imported`, `theme-styles-not-imported`. |
 | trash, auto-draft, revision, unknown type/status, duplicate or invalid IDs | unmapped | Never imported, listed with a reason. |
 
 Event date policy: when the UTC pair is missing and the zone is a recognized IANA zone the local time is converted;
@@ -251,8 +251,8 @@ report under `links` and flag the document `unresolved-links` (**non-blocking**)
   is up, so they break at cutover; the render policy already drops body images that are not on the CMS media path. Listed once each as `oldSiteUploadLinks`
   with per-document counts (`perDocument`: ordinal, unresolved targets, upload links, upload images).
 
-When the Kinsta ZIP supplies the media bytes, `UploadLinkRewriter` in `web/tools/wp-import/zip-hooks.ts` (typed, `null` today, status `uploadLinkRewrite: todo-kinsta-zip`)
-is where an old upload path will be mapped to its local Media record so the planner can rewrite those links. Nothing is downloaded or rewritten without a verified local file.
+Once the originals are attached, the [`finish-media` step](#upload-links-and-pending-media) rewrites upload links and images
+that match an attached file to the local media path. The planner itself downloads and rewrites nothing.
 
 ## Reports
 
@@ -300,12 +300,13 @@ removed. Verified locally: `migrate`, `migrate:down`, `migrate` again, and a sec
 
 Not yet supplied. When it arrives, first run `web/tools/kinsta-backup-preflight.py` (see the parity plan), then
 [bring over the media originals](#media-originals-from-the-zip), [finish upload links](#upload-links-and-pending-media) and
-[read menus and settings](#menus-and-settings-from-the-sql-dump). All of it is tested with synthetic data only.
+[import the menus and read settings](#menus-and-settings-from-the-sql-dump). All of it is tested with synthetic data only.
 
 | ZIP content | Result |
 | --- | --- |
 | `public/wp-content/uploads/` bytes | Originals attached to the Media records the plan references; upload links in post and page bodies rewritten to them. |
-| SQL dump, menus and redirect-plugin rules | A private review file. There is no navigation collection yet, so nothing is written to the site. |
+| SQL dump, menus | A private file, then [draft menus](#importing-the-menus) in the CMS. |
+| SQL dump, redirect-plugin rules | The same private review file. Nothing is written to the site. |
 | SQL dump, plugin options | An allowlist of site, social and events settings in the same file. Every other option is skipped. |
 | SQL dump, users and Gravity Forms tables | Never read into any output. |
 | Kinsta redirects, Nginx and DNS | **Not in the ZIP** (provider settings). Export separately; see the parity plan. |
@@ -487,4 +488,38 @@ python3 -B web/tools/kinsta-site-settings.py /private/kinsta.zip /private/plan.j
 ```
 
 The file holds each menu with its order, nesting and new-site paths (items that cannot be mapped say `unresolved`),
-enabled non-regex redirect rules, and the allowlisted settings. An editor applies what is wanted by hand.
+enabled non-regex redirect rules, and the allowlisted settings. Menus are imported from it (below); redirect rules and settings
+have no automatic equivalent, so an editor applies what is wanted by hand.
+
+### Importing the menus
+
+Run after `apply`, with the same plan (a settings file made for another plan is refused). Both files must be owner-only (mode 0600).
+
+```sh
+cd cms
+direnv exec . tools/with-local bun tools/wp-import.ts menus --plan /private/plan.json --settings /private/site-settings.json --report /private/menus-dryrun.json --dry-run
+direnv exec . tools/with-local bun tools/wp-import.ts menus --plan /private/plan.json --settings /private/site-settings.json --report /private/menus-report.json
+direnv exec . tools/with-local bun tools/wp-import.ts rollback --run RUN_ID
+```
+
+On a host: `bin/wp-import menus ...`, with `--confirm-production` for a production target.
+
+- Menus arrive as **drafts** in **Menus** in the admin. The website changes only when an editor publishes one. The WordPress theme
+  locations `primary-menu`, `footer-menu` and `secondary-menu` become Header, Footer: first column and Footer: second column; other
+  menus have no location.
+- Links to imported content are rewritten: pages become page links, other content becomes its new path. Custom links to routes
+  the site already has (`/about`, `/events`, ...) keep working. A link to a document that is still a draft is kept and reported as
+  `target-not-published`: a page link stays hidden until the page is published, any other such path is a 404 until then.
+- A `#` item with sub-items becomes a heading. Three levels are kept; deeper items are moved up to the third (`nesting-too-deep`).
+- The report's `findings` lists every dropped, moved or changed item with its reason (`not-in-plan`, `no-public-route`,
+  `no-new-path`, `taxonomy`, `parent-missing`, ...). Only items WordPress had published are read.
+- A re-run changes nothing that is unchanged and never overwrites a menu an editor edited. A change to a published menu is saved
+  as a draft. A location already held by another menu is left empty (`location-taken`).
+- Roll back the menus run before the `apply` run: rollback refuses to delete a page that another menu links to.
+
+## Navigation menus
+
+Editors manage them under **Menus**: ordered items (drag to reorder), up to three levels, each linking to a Page, a path on this
+site, an external `http(s)`, `mailto` or `tel` address, or being a heading. One menu per location. The website shows published
+menus only and caches them for a minute per server process. A location with no published menu, or a CMS outage with nothing
+cached, shows the built-in links; the "Support Terrace" button and the footer email address are always there.
