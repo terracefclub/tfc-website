@@ -23,9 +23,9 @@ const only = (type: string) => ({ condition: (_: unknown, sibling: unknown) => t
 // Each level needs its own name: Drizzle relations of nested arrays collide otherwise.
 export const menuLevels = ['items', 'children', 'subitems'] as const
 const items = (name: string, level: number): Field => ({
-  name, type: 'array', maxRows: 100,
+  name, type: 'array', maxRows: 100, label: level === 1 ? 'Items' : 'Sub-items',
   labels: level === 1 ? { singular: 'Item', plural: 'Items' } : { singular: 'Sub-item', plural: 'Sub-items' },
-  admin: { description: level === 1 ? 'Drag to reorder.' : undefined, initCollapsed: true },
+  admin: { description: level === 1 ? 'Drag to reorder.' : undefined },
   fields: [
     { name: 'label', type: 'text', required: true, maxLength: 120 },
     { name: 'type', type: 'select', required: true, defaultValue: 'page', options: [
