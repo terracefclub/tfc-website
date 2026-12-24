@@ -8,6 +8,11 @@ export type ContentDocument = ContentSummary & { id?: number; bodyHtml: string; 
 export type ContentPage = { docs: ContentSummary[]; page: number; totalPages: number };
 export type PostView = { post: ContentDocument; previous?: ContentSummary; next?: ContentSummary };
 
+/** A navigation entry; without `href` it is a heading over its children. */
+export type NavItem = { label: string; href?: string; external?: boolean; children: NavItem[] };
+export const menuLocations = ['header', 'footer-primary', 'footer-secondary'] as const;
+export type Navigation = Partial<Record<typeof menuLocations[number], NavItem[]>>;
+
 export class ContentUnavailable extends Error {
   constructor() { super('Published content is temporarily unavailable'); }
 }
@@ -188,7 +193,40 @@ export function createPayloadClient(options: {
       ...(image ? { image } : {}), preview: false };
   }
 
+  /** Unusable entries are left out one by one; one bad link never removes the rest of a menu. */
+  function navItems(value: unknown, depth = 1): NavItem[] {
+    if (!Array.isArray(value) || depth > 3) return [];
+    return value.slice(0, 100).flatMap((entry): NavItem[] => {
+      if (!entry || typeof entry !== 'object') return [];
+      const item = entry as RecordValue;
+      const label = typeof item.label === 'string' ? item.label.trim().slice(0, 120) : '';
+      if (!label) return [];
+      const children = navItems(depth === 1 ? item.children : item.subitems, depth + 1);
+      let href: string | undefined, external = false;
+      if (item.type === 'path' && typeof item.path === 'string' && /^\/(?!\/)[a-zA-Z0-9/_-]*(?:#[a-zA-Z0-9_-]*)?$/.test(item.path)) href = item.path;
+      else if (item.type === 'url' && typeof item.url === 'string' && /^(?:https?:\/\/[^\s\\]+|mailto:[^\s\\]+|tel:[^\s\\]+)$/.test(item.url)) { href = item.url; external = true; }
+      else if (item.type === 'page') {
+        // An unpublished page arrives as a bare ID: visitors get no link to it.
+        const page = item.page as RecordValue | null | undefined;
+        if (page && typeof page === 'object' && page._status === 'published' && typeof page.slug === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(page.slug)) href = `/pages/${page.slug}/`;
+      }
+      if (href) return [{ label, href, ...(external ? { external } : {}), children }];
+      return children.length ? [{ label, children }] : [];
+    });
+  }
+
   return {
+    /** Published menus by location. A location with no published menu (or no usable item) is absent. */
+    async navigation(): Promise<Navigation> {
+      const docs = await collection('menus', { 'where[location][exists]': 'true', 'populate[pages][slug]': 'true', 'populate[pages][_status]': 'true' });
+      const result: Navigation = {};
+      for (const doc of docs) {
+        const location = menuLocations.find(value => value === doc.location);
+        const items = location ? navItems(doc.items) : [];
+        if (location && items.length) result[location] = items;
+      }
+      return result;
+    },
     async events() {
       const now = options.now?.() ?? new Date();
       const nowIso = now.toISOString();

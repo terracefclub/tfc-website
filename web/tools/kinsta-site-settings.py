@@ -169,7 +169,7 @@ def target_of(meta, hosts, redirects, by_path, planned):
     if kind == "post_type":
         if object_id in redirects:
             return {"path": redirects[object_id]}
-        return {"unresolved": "no-public-route" if object_id in planned else "not-in-plan", "wpId": object_id}
+        return {"unresolved": "no-public-route" if object_id in planned else "not-in-plan", "targetWpId": object_id}
     if kind != "custom":
         return {"unresolved": str(kind or "unknown")[:40], "termOrObjectId": object_id}
     url = meta.get("_menu_item_url") or ""
@@ -191,6 +191,20 @@ def target_of(meta, hosts, redirects, by_path, planned):
     return {"unresolved": "no-new-path", "oldUrl": url}
 
 
+def locations_from(rows):
+    """Menu term ID to its theme locations, from the active theme's mods. Nothing else in that option is read."""
+    options = {row.get("option_name"): row.get("option_value") for row in rows}
+    try:
+        mods = unserialize((options.get("theme_mods_" + (options.get("stylesheet") or "")) or "").encode())
+        chosen = {}
+        for location, term in mods["nav_menu_locations"].items():
+            if int(term) > 0:
+                chosen.setdefault(int(term), []).append(str(location)[:60])
+        return chosen
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
+        return {}
+
+
 def menus_from(tables, plan):
     redirects = {item["wpId"]: item["destination"] for item in plan.get("redirects", [])}
     by_path = {item["sourcePath"].rstrip("/") or "/": item["destination"] for item in plan.get("redirects", [])}
@@ -205,7 +219,10 @@ def menus_from(tables, plan):
     for row in tables["postmeta"]:
         if (row.get("meta_key") or "").startswith("_menu_item_"):
             meta.setdefault(row["post_id"], {})[row["meta_key"]] = row.get("meta_value")
-    result = {key: {"name": term["name"], "slug": term["slug"], "items": []} for key, term in menus.items()}
+    located = locations_from(tables["options"])
+    result = {key: {"termId": int(term["term_id"]), "name": term["name"], "slug": term["slug"],
+                    **({"locations": located[int(term["term_id"])]} if int(term["term_id"]) in located else {}),
+                    "items": []} for key, term in menus.items()}
     for row in tables["posts"]:
         if row.get("post_type") != "nav_menu_item" or row.get("post_status") != "publish" or row.get("ID") not in member:
             continue

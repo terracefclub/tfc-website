@@ -1,5 +1,6 @@
 <script lang="ts">
   import '../app.css';
+  import NavTree from '$lib/components/NavTree.svelte';
   import type { LayoutData } from './$types';
   export let data: LayoutData;
   let menuOpen = false;
@@ -25,6 +26,7 @@
 <svelte:head>
   <title>Terrace F. Club — Food is love</title>
   <meta name="description" content="Terrace F. Club: food, live music, art, and a community of current members and alumni at 62 Washington Road." />
+  {#if Object.keys(data.navigation ?? {}).length}<link rel="stylesheet" href="/nav.css" />{/if}
 </svelte:head>
 
 <a class="skip-link" href="#main">Skip to content</a>
@@ -50,7 +52,17 @@
       <span>{menuOpen ? 'Close' : 'Menu'}</span><span class="menu-icon" aria-hidden="true">{menuOpen ? '×' : '☰'}</span>
     </button>
     <nav class:open={menuOpen} id="primary-nav" aria-label="Primary navigation">
-      {#each links as link}<a href={link.href} onclick={() => menuOpen = false}>{link.label}</a>{/each}
+      {#if data.navigation?.header}
+        {#each data.navigation?.header as item}
+          {#if item.children.length}
+            <div class="nav-group"><NavTree items={[item]} onselect={() => menuOpen = false} /></div>
+          {:else}
+            <NavTree items={[item]} onselect={() => menuOpen = false} />
+          {/if}
+        {/each}
+      {:else}
+        {#each links as link}<a href={link.href} onclick={() => menuOpen = false}>{link.label}</a>{/each}
+      {/if}
       <a class="nav-donate" href="/donate/" onclick={() => menuOpen = false}>Support Terrace <span aria-hidden="true">↗</span></a>
     </nav>
   </div>
@@ -67,11 +79,19 @@
     </div>
     <div>
       <h2>Find your way</h2>
-      <a href="/events/">Events</a><a href="/news/">News</a><a href="/newsletter/">Newsletter</a><a href="/initiatives/">Initiatives</a><a href="/about/">Our story</a><a href="/shows-archive/">Shows archive</a>
+      {#if data.navigation?.['footer-primary']}
+        <NavTree items={data.navigation?.['footer-primary']} />
+      {:else}
+        <a href="/events/">Events</a><a href="/news/">News</a><a href="/newsletter/">Newsletter</a><a href="/initiatives/">Initiatives</a><a href="/about/">Our story</a><a href="/shows-archive/">Shows archive</a>
+      {/if}
     </div>
     <div>
       <h2>Stay close</h2>
-      <a href="/members/">Member community</a><a href="/donate/">Give to Terrace</a><a href="/merchandise/">Merchandise</a><a href="/contact/">Contact</a>
+      {#if data.navigation?.['footer-secondary']}
+        <NavTree items={data.navigation?.['footer-secondary']} />
+      {:else}
+        <a href="/members/">Member community</a><a href="/donate/">Give to Terrace</a><a href="/merchandise/">Merchandise</a><a href="/contact/">Contact</a>
+      {/if}
       <a href="mailto:info@princetonterraceclub.org">info@princetonterraceclub.org</a>
     </div>
   </div>

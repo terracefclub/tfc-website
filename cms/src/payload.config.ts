@@ -6,6 +6,7 @@ import { buildConfig } from 'payload'
 import { Events } from './collections/Events'
 import { Initiatives } from './collections/Initiatives'
 import { Media } from './collections/Media'
+import { Menus } from './collections/Menus'
 import { Newsletters } from './collections/Newsletters'
 import { Redirects } from './collections/Redirects'
 import { Pages, Posts } from './collections/Posts'
@@ -44,7 +45,7 @@ export default buildConfig({
   endpoints: [...editorialEndpoints, ...lifecycleEndpoints],
   editor: lexicalEditor(),
   db: postgresAdapter({ pool: { connectionString: process.env.DATABASE_URI }, push: false }),
-  collections: [Users, Members, Media, Events, Newsletters, Initiatives, Redirects, Posts, Pages, WpImportRuns, WpImportJournal, ...communityCollections, ...lifecycleCollections, ...rosterCollections],
+  collections: [Users, Members, Media, Events, Newsletters, Initiatives, Redirects, Posts, Pages, Menus, WpImportRuns, WpImportJournal, ...communityCollections, ...lifecycleCollections, ...rosterCollections],
   typescript: { outputFile: path.resolve(dirname, '../payload-types.ts') },
   cors: [origin],
   csrf: [origin],

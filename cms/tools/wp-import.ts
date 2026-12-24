@@ -2,6 +2,7 @@
 // are set:  direnv exec cms tools/with-local bun tools/wp-import.ts <command> ...
 //   dry-run  --plan PLAN [--report OUT.json]                 read-only: what apply would create/update/skip
 //   apply    --plan PLAN [--report OUT.json] [--publish] [--run-id ID] [--overwrite-edited] [--confirm-production]
+//   menus    --plan PLAN --settings FILE [--report OUT.json] [--dry-run]   site menus as drafts
 //   rollback --run ID    [--report OUT.json] [--discard-edits] [--confirm-production]
 // PLAN comes from `bun web/tools/wp-import/import.ts plan`. Reports are exclusive 0600 files outside Git.
 // The release bundle runs this same file, built for Node, as `bin/wp-import` (tools/release/README.md, "Operator tools").
@@ -14,18 +15,19 @@ import { isLocalDatabase, productionTarget } from './local-database'
 import { apply, dryRun, publishExisting, rollback } from './wp-import/apply'
 import { attachMedia } from './wp-import/media'
 import { finishMedia } from './wp-import/finish'
+import { importMenus } from './wp-import/menus'
 
-const usage = 'Usage: wp-import.ts dry-run|apply --plan PLAN [--report OUT] [--publish] [--run-id ID] [--overwrite-edited] | attach-media --plan PLAN --media DIR [--report OUT] [--run-id ID] [--dry-run] | finish-media --plan PLAN [--report OUT] [--run-id ID] [--dry-run] | publish --plan PLAN [--report OUT] [--run-id ID] [--dry-run] | rollback --run ID [--report OUT] [--discard-edits] [--allow-missing-files] [--take-over-stale [--stale-after-minutes N]] [--allow-nonlocal-database] [--confirm-production]'
-const valueFlags = new Set(['--plan', '--media', '--report', '--run-id', '--run', '--stale-after-minutes'])
+const usage = 'Usage: wp-import.ts dry-run|apply --plan PLAN [--report OUT] [--publish] [--run-id ID] [--overwrite-edited] | attach-media --plan PLAN --media DIR [--report OUT] [--run-id ID] [--dry-run] | finish-media --plan PLAN [--report OUT] [--run-id ID] [--dry-run] | menus --plan PLAN --settings FILE [--report OUT] [--run-id ID] [--dry-run] | publish --plan PLAN [--report OUT] [--run-id ID] [--dry-run] | rollback --run ID [--report OUT] [--discard-edits] [--allow-missing-files] [--take-over-stale [--stale-after-minutes N]] [--allow-nonlocal-database] [--confirm-production]'
+const valueFlags = new Set(['--plan', '--settings', '--media', '--report', '--run-id', '--run', '--stale-after-minutes'])
 const boolFlags = new Set(['--publish', '--overwrite-edited', '--dry-run', '--discard-edits', '--allow-missing-files', '--take-over-stale', '--allow-nonlocal-database', '--confirm-production'])
 /** apply, rollback, and publish, attach-media or finish-media without --dry-run change the database; dry runs do not. */
-export const writes = (command: string, flags: Set<string>) => command === 'apply' || command === 'rollback' || (['publish', 'attach-media', 'finish-media'].includes(command) && !flags.has('--dry-run'))
+export const writes = (command: string, flags: Set<string>) => command === 'apply' || command === 'rollback' || (['publish', 'attach-media', 'finish-media', 'menus'].includes(command) && !flags.has('--dry-run'))
 
 export { isLocalDatabase }
 
 export function parseArgs(argv: string[]) {
   const [command, ...rest] = argv
-  if (!['dry-run', 'apply', 'attach-media', 'finish-media', 'publish', 'rollback'].includes(command)) throw new Error(usage)
+  if (!['dry-run', 'apply', 'attach-media', 'finish-media', 'menus', 'publish', 'rollback'].includes(command)) throw new Error(usage)
   const values: Record<string, string> = {}, flags = new Set<string>()
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i]
@@ -34,9 +36,10 @@ export function parseArgs(argv: string[]) {
     else throw new Error(usage)
   }
   if (command === 'attach-media' ? !values['--media'] || flags.has('--publish') || flags.has('--overwrite-edited') : values['--media'] !== undefined) throw new Error(usage)
-  if ((flags.has('--dry-run') && !['publish', 'attach-media', 'finish-media'].includes(command)) || (flags.has('--allow-missing-files') && command !== 'rollback') || (['publish', 'finish-media'].includes(command) && (flags.has('--publish') || flags.has('--overwrite-edited')))) throw new Error(usage)
+  if ((flags.has('--dry-run') && !['publish', 'attach-media', 'finish-media', 'menus'].includes(command)) || (flags.has('--allow-missing-files') && command !== 'rollback') || (['publish', 'finish-media', 'menus'].includes(command) && (flags.has('--publish') || flags.has('--overwrite-edited')))) throw new Error(usage)
   if (values['--stale-after-minutes'] !== undefined && (command !== 'rollback' || !flags.has('--take-over-stale') || !/^[1-9]\d{0,6}$/.test(values['--stale-after-minutes']))) throw new Error(usage)
   if (command === 'rollback' ? !values['--run'] || values['--plan'] : !values['--plan'] || values['--run']) throw new Error(usage)
+  if (command === 'menus' ? !values['--settings'] : values['--settings'] !== undefined) throw new Error(usage)
   if (flags.has('--confirm-production') && !writes(command, flags)) throw new Error(usage)
   return { command, values, flags }
 }
@@ -106,6 +109,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<neve
       if (run.counts.failed) exit = 1
     } else if (command === 'finish-media') {
       const run = await finishMedia(payload, readPlan(values['--plan']), { write: !flags.has('--dry-run'), runId: values['--run-id'] })
+      report = run; summary = { mode: run.mode, runId: run.runId, counts: run.counts }
+      if (run.counts.failed) exit = 1
+    } else if (command === 'menus') {
+      const run = await importMenus(payload, readPlan(values['--plan']), readPlan(values['--settings']), { write: !flags.has('--dry-run'), runId: values['--run-id'] })
       report = run; summary = { mode: run.mode, runId: run.runId, counts: run.counts }
       if (run.counts.failed) exit = 1
     } else if (command === 'publish') {

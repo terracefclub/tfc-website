@@ -9,6 +9,7 @@ import { sql } from '@payloadcms/db-postgres'
 import { commitTransaction, createLocalReq, initTransaction, killTransaction, type Payload, type PayloadRequest } from 'payload'
 import { collections, dataFields, destinationFor, hashOf, refFields, validatePlan, wpFields, type Plan, type PlanCollection, type PlanDoc } from '../../../web/tools/wp-import/plan-schema'
 import { mediaDirectory } from '../../src/media-directory'
+import { menuHash } from './menus'
 
 export type Doc = Record<string, any> & { id: string | number }
 type Counts = { created: number; updated: number; skipped: number; failed: number }
@@ -86,7 +87,7 @@ export async function claimRun(payload: Payload, req: PayloadRequest, runId: str
 }
 
 /** Draft-enabled collections keep a version row; stamp the applied hash there too so publishing a draft carries a current hash. */
-const versioned = new Set(['events', 'newsletters', 'posts', 'pages', 'initiatives'])
+const versioned = new Set(['events', 'newsletters', 'posts', 'pages', 'initiatives', 'menus'])
 export async function stampVersionHash(payload: Payload, req: PayloadRequest, collection: string, id: string | number, hash: string) {
   if (!versioned.has(collection)) return
   await executor(payload, req).execute(sql`UPDATE ${sql.raw(`"_${collection}_v"`)} SET version_wp_applied_hash = ${hash} WHERE parent_id = ${id} AND latest = true`)
@@ -449,7 +450,7 @@ export async function rollback(payload: Payload, runId: string, options: Rollbac
         }
         // A redirect row follows its document's publication state (an editor publishing or unpublishing it flips `active` inside the
         // same transaction, see src/collections/redirect-sync.ts), so that flip alone is not an edit.
-        const hashes = row.collection === 'redirects' ? [true, false].map(active => redirectHash({ ...doc, active })) : [appliedHash(row.collection as PlanCollection, doc)]
+        const hashes = row.collection === 'redirects' ? [true, false].map(active => redirectHash({ ...doc, active })) : [row.collection === 'menus' ? menuHash(doc) : appliedHash(row.collection as PlanCollection, doc)]
         if (!hashes.includes(row.postHash) && !options.discardEdits) refuse(label, 'edited-since-import')
         if (versioned.has(row.collection) && !options.discardEdits) {
           const main = await payload.findByID({ collection: row.collection as any, id: row.docId, depth: 0, overrideAccess: true, req }).catch(() => undefined) as Doc | undefined
@@ -459,6 +460,15 @@ export async function rollback(payload: Payload, runId: string, options: Rollbac
           } else if (main && row.action === 'updated' && row.preImage && 'postStatus' in row.preImage) {
             // Rows written before postStatus existed carry no value: that check is skipped for them.
             if ((main._status ?? null) !== (row.preImage.postStatus ?? null)) refuse(label, 'status-changed-since-import')
+          }
+        }
+        // A menu outside this run that links to a page this run created would be left with an empty link.
+        if (row.action === 'created' && row.collection === 'pages') {
+          // Both the live rows and the newest drafts: a pending draft of a published menu links pages too.
+          const where = { or: ['items.page', 'items.children.page', 'items.children.subitems.page'].map(field => ({ [field]: { equals: row.docId } })) }
+          for (const draft of [false, true]) {
+            const linking = await payload.find({ collection: 'menus', where, draft, limit: 100, pagination: false, depth: 0, overrideAccess: true, req })
+            if ((linking.docs as unknown as Doc[]).some(other => !touchedHere.has(`menus:${other.id}`))) { refuse(label, 'referenced-by-other-documents'); break }
           }
         }
         if (row.action === 'created' && row.collection === 'media') {
