@@ -22,7 +22,7 @@ const shots = process.env.TERRACE_TEST_SCREENSHOTS
 let count = 0, stage = 'start'
 const assert = (condition: unknown, message: string) => { if (!condition) throw new Error(`Assertion failed: ${message}`); count++ }
 const children: ChildProcess[] = []
-const stopServers = async () => { for (const child of children) if (child.pid) await stopOwnedGroup(child.pid) }
+const stopServers = () => Promise.all(children.map(child => child.pid ? stopOwnedGroup(child.pid) : undefined))
 // The servers are detached groups: an interrupted run has to stop them itself.
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { void stopServers().finally(() => process.exit(1)) })
 async function serve(command: string, args: string[], cwd: string, env: Record<string, string>, ready: string) {
@@ -61,7 +61,7 @@ async function tabTo(page: Page, locator: Locator) {
   throw new Error('Not reachable with Tab')
 }
 
-const browser = await chromium.launch({ headless: true, executablePath: process.env.TERRACE_TEST_BROWSER_BINARY || undefined })
+const browser = await chromium.launch({ headless: true, executablePath: process.env.TERRACE_TEST_BROWSER_BINARY || undefined, handleSIGINT: false, handleSIGTERM: false })
 try {
   stage = 'start CMS'
   await serve(join(cms, 'node_modules/.bin/next'), ['dev', '--hostname', '127.0.0.1', '--port', new URL(cmsOrigin).port], cms, { CMS_ORIGIN: cmsOrigin }, `${cmsOrigin}/api/menus`)
