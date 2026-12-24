@@ -15,15 +15,19 @@
     open = false;
     toggle.focus();
   }
+  // In the phone layout (see nav.css) submenus push what follows down, so closing one as focus leaves would move the
+  // next target from under the finger before its click lands.
+  const inFlow = () => window.matchMedia('(max-width: 900px)').matches;
   function leave(event: FocusEvent) {
-    if (event.relatedTarget && !group.contains(event.relatedTarget as Node)) open = false;
+    if (!inFlow() && event.relatedTarget && !group.contains(event.relatedTarget as Node)) open = false;
   }
   function outside(event: Event) {
     if (open && !group.contains(event.target as Node)) open = false;
   }
 </script>
 
-<svelte:window onclick={outside} />
+<!-- iOS sends no click to the window for a tap on plain content, so wide touch screens also close on pointerup. -->
+<svelte:window onclick={outside} onpointerup={(event) => { if (event.pointerType === 'touch' && !inFlow()) outside(event); }} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="nav-group" class:enhanced class:open bind:this={group} onkeydown={keydown} onfocusout={leave}>

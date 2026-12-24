@@ -22,6 +22,9 @@ const shots = process.env.TERRACE_TEST_SCREENSHOTS
 let count = 0, stage = 'start'
 const assert = (condition: unknown, message: string) => { if (!condition) throw new Error(`Assertion failed: ${message}`); count++ }
 const children: ChildProcess[] = []
+const stopServers = async () => { for (const child of children) if (child.pid) await stopOwnedGroup(child.pid) }
+// The servers are detached groups: an interrupted run has to stop them itself.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { void stopServers().finally(() => process.exit(1)) })
 async function serve(command: string, args: string[], cwd: string, env: Record<string, string>, ready: string) {
   // Refuse a port somebody else is using rather than test (and later seem to own) their server.
   if (await fetch(ready, { signal: AbortSignal.timeout(2000) }).then(() => true, () => false)) throw new Error(`Port in use: ${ready}`)
@@ -185,7 +188,9 @@ try {
   if (shots) await phone.screenshot({ path: join(shots, 'site-phone-open.png') })
   await ui.visit.tap()
   assert(!await ui.shows.isVisible(), 'a second tap closes')
-  await ui.more.tap()
+  await ui.visit.tap()
+  await ui.more.tap() // below the open submenu: it must not move away before the tap lands
+  assert(await expanded(ui.more) && await ui.contact.isVisible() && !await ui.shows.isVisible(), 'one tap switches submenus')
   await ui.contact.tap()
   await ui.more.waitFor({ state: 'hidden' })
   assert(await menuButton.getAttribute('aria-expanded') === 'false', 'following a link closes the phone menu')
@@ -195,6 +200,14 @@ try {
   assert(!await expanded(ui.visit) && await ui.visit.isVisible(), 'Escape closes the submenu first')
   await phone.keyboard.press('Escape')
   assert(!await ui.visit.isVisible(), 'and then the phone menu')
+
+  stage = 'wide touch screen'
+  const tablet = await open({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true })
+  ui = parts(tablet)
+  await ui.visit.tap()
+  assert(await ui.shows.isVisible(), 'tap opens on a tablet')
+  await tablet.locator('main').tap({ position: { x: 5, y: 300 } })
+  assert(!await ui.shows.isVisible(), 'a tap outside closes on a tablet')
 
   stage = 'without JavaScript'
   const plain = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, javaScriptEnabled: false })).newPage()
@@ -209,5 +222,5 @@ try {
   process.exitCode = 1
 } finally {
   await browser.close()
-  for (const child of children) if (child.pid) await stopOwnedGroup(child.pid)
+  await stopServers()
 }
