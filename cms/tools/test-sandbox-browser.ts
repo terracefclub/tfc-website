@@ -32,7 +32,11 @@ async function keycloak(page: Page, username: string) {
   await page.locator('#kc-login').click()
 }
 const session = async (url: string, prefix: string) => (await context.cookies(url)).filter((cookie) => cookie.name.startsWith(prefix) && !cookie.name.endsWith('_login'))
-const editor = async () => (await (await context.request.get(`${victim.cms}/api/users/me`)).json()).user
+// From the page: Playwright's own request client does not know the printed host mapping.
+const editor = async (page: Page) => {
+  await page.goto(`${victim.cms}/admin`)
+  return page.evaluate(async () => (await (await fetch('/api/users/me', { credentials: 'include' })).json()).user) as Promise<{ role?: string } | null>
+}
 const memberPage = async (page: Page) => { await page.goto(`${victim.web}/members/`); return new URL(page.url()).pathname === '/members/' }
 
 try {
@@ -42,11 +46,13 @@ try {
   await page.goto(`${victim.web}/auth/login`)
   await keycloak(page, 'local-member')
   await page.waitForURL((url) => url.origin === victim.web && url.pathname.startsWith('/members'))
+  // The editor is another account: without this, Keycloak asks the member it still knows to re-authenticate.
+  await context.clearCookies({ domain: `id-pr-${first}.${domain}` })
   await page.goto(`${victim.cms}/admin/login`)
   await page.getByRole('button', { name: 'Sign in with Terrace', exact: true }).click()
   await keycloak(page, 'local-editorial-editor')
   await page.waitForURL((url) => url.origin === victim.cms && url.pathname.startsWith('/admin') && url.pathname !== '/admin/login', { timeout: 60_000 })
-  assert((await editor())?.role === 'editor', 'Editor sign-in failed')
+  assert((await editor(page))?.role === 'editor', 'Editor sign-in failed')
 
   const held = [...await session(victim.web, '__Host-terrace_member'), ...await session(victim.cms, '__Host-terrace_cms_')]
   assert(held.length === 2, 'Expected one member and one editor session cookie')
@@ -72,7 +78,7 @@ try {
   const after = [...await session(victim.web, '__Host-terrace_member'), ...await session(victim.cms, '__Host-terrace_cms_')]
   assert(JSON.stringify(after.map(({ name, value }) => [name, value])) === JSON.stringify(held.map(({ name, value }) => [name, value])), 'A sibling sandbox changed a session cookie')
   assert(await memberPage(page), 'The member session did not survive')
-  assert((await editor())?.role === 'editor', 'The editor session did not survive')
+  assert((await editor(page))?.role === 'editor', 'The editor session did not survive')
   console.log(`Sandbox browser checks passed: ${count} assertions; printed browser switches, member and editor sign-in, session cookies unreadable and unplantable from a sibling sandbox.`)
 } finally {
   await context.close()
