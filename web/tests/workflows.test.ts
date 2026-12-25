@@ -14,8 +14,9 @@ test('only the reviewed default-branch workflow can use the sandbox machine key'
   // Both events always take this file, its token and its environment rules from the default branch.
   expect(Object.keys(host.on)).toEqual(['workflow_run', 'schedule'])
   expect(host.on.workflow_run.workflows).toEqual([parse('ci.yml').name, parse('sandbox-close.yml').name])
-  expect(host.jobs.host.environment).toContain('website-sandboxes')
-  expect(host.jobs.host.if).toContain("vars.TERRACE_SANDBOX_TARGET != ''")
+  expect(host.jobs.host.environment).toBe("${{ vars.TERRACE_SANDBOX_TARGET != '' && 'website-sandboxes' || '' }}")
+  expect(host.jobs.host.if).toBe("vars.TERRACE_SANDBOX_TARGET != '' && (needs.decide.outputs.create != '' || needs.decide.outputs.closed != '')")
+  expect(host.jobs.decide.if).toBe("github.event_name == 'schedule' && vars.TERRACE_SANDBOX_TARGET != '' || github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'")
   // Teardowns of one pull request never queue behind, or cancel, another's creation.
   expect(host.jobs.host.concurrency).toEqual({ group: "sandbox-host-${{ needs.decide.outputs.create || 'teardown' }}" })
   // Its checkouts are Womb's reviewed tools; the pull request's build arrives as artifacts only.
