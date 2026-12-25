@@ -1,5 +1,6 @@
 // Opens two pull-request sandboxes in a real browser exactly as Womb's `tools/website-sandbox browse` prints it, signs in to
-// the first and proves that the second, unmerged code on a sibling subdomain, can neither read nor plant its session cookies.
+// the first and proves that the second, unmerged code on a sibling subdomain, can neither read nor plant its session cookies,
+// nor plant any cookie for production's and staging's domain.
 // Usage (docs/local-preview.md): bun tools/test-sandbox-browser.ts FORWARDED_PORT SPKI_FINGERPRINT ACCOUNTS_FILE PR OTHER_PR
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,7 +12,7 @@ if (!/^\d{4,5}$/.test(port ?? '') || !/^[A-Za-z0-9+/]{43}=$/.test(fingerprint ??
   console.error('usage: bun tools/test-sandbox-browser.ts FORWARDED_PORT SPKI_FINGERPRINT ACCOUNTS_FILE PR OTHER_PR')
   process.exit(2)
 }
-const domain = process.env.TERRACE_SANDBOX_DOMAIN || 'sandbox.terracefclub.org'
+const domain = process.env.TERRACE_SANDBOX_DOMAIN || 'terrace-sandboxes.example'
 const names = (number: string) => ({ web: `https://pr-${number}.${domain}`, cms: `https://cms-pr-${number}.${domain}` })
 const victim = names(first!), attacker = names(second!)
 // Synthetic sandbox accounts: used here only, never printed.
@@ -62,19 +63,21 @@ try {
   await page.goto(`${attacker.web}/`)
   const visible = [...(await context.cookies(attacker.web)).map((cookie) => cookie.name), await page.evaluate(() => document.cookie)].join(' ')
   assert(!/terrace_(member|cms)/.test(visible), 'A sibling sandbox can read a session cookie')
-  const parents = [domain, domain.split('.').slice(1).join('.')]
+  const parents = [domain]
   const planted = held.flatMap(({ name }) => parents.map((parent) => `${name}=planted; Domain=${parent}; Path=/; Secure`))
   await page.evaluate((cookies) => { for (const cookie of cookies) document.cookie = cookie }, [...planted, ...parents.map((parent, index) => `control_${index}=script; Domain=${parent}; Path=/; Secure`)])
   await page.route(`${attacker.web}/plant`, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: 'planted',
     headers: { 'Set-Cookie': [...planted.map((cookie) => `${cookie}; HttpOnly`), `control_header=header; Domain=${domain}; Path=/; Secure`].join('\n') } }))
   await page.goto(`${attacker.web}/plant`)
+  await page.evaluate(() => { for (const parent of ['terracefclub.org', 'staging.terracefclub.org', 'id.prod.terracefclub.org']) document.cookie = `KEYCLOAK_IDENTITY=planted; Domain=${parent}; Path=/; Secure` })
+  assert((await context.cookies(['https://terracefclub.org/', 'https://staging.terracefclub.org/', 'https://id.prod.terracefclub.org/'])).length === 0, 'A sandbox can plant cookies for the real site')
   // Same-site requests carry the victim's cookies, so its own Origin check has to refuse them.
   await page.evaluate(async (urls) => { for (const url of urls) await fetch(url, { method: 'POST', mode: 'no-cors', credentials: 'include' }).catch(() => undefined) },
     [`${victim.web}/auth/logout`, `${victim.cms}/api/editorial/logout`])
 
   const reached = (await context.cookies([victim.web, victim.cms])).filter((cookie) => cookie.name.startsWith('control_')).map((cookie) => cookie.name)
   // Ordinary cookies do get through, so the checks below would notice an unprotected session cookie.
-  assert(new Set(reached).size === 3, 'The control cookies were not planted; this test proves nothing')
+  assert(new Set(reached).size === 2, 'The control cookies were not planted; this test proves nothing')
   const after = [...await session(victim.web, '__Host-terrace_member'), ...await session(victim.cms, '__Host-terrace_cms_')]
   assert(JSON.stringify(after.map(({ name, value }) => [name, value])) === JSON.stringify(held.map(({ name, value }) => [name, value])), 'A sibling sandbox changed a session cookie')
   assert(await memberPage(page), 'The member session did not survive')

@@ -173,12 +173,13 @@ TLS, backups/restore, real enrollment and deployment remain separate release gat
 ## The pull request's own sandbox
 
 The `sandbox` job in Actions runs each pull request's own release archives as a complete site with synthetic data: website, CMS, database,
-sign-in and HTTPS names. It checks sign-in, roles and publishing, recreates it from scratch as an update would, and destroys everything. Closing the pull request cancels
-it. Maintainers can start the same sandbox on a builder and open it in a browser with Womb's `tools/website-sandbox`; see
+sign-in and HTTPS names. It checks sign-in, roles and publishing, recreates it from scratch as an update would, and destroys everything. It uses no secret.
+Closing the pull request cancels it. `sandbox-host.yml` additionally keeps a copy on a hosted machine for reviewers once one exists: it is the only
+workflow with that machine's key, runs from the default branch only, and never for forks. Maintainers can start the same sandbox on a builder and open it in a browser with Womb's `tools/website-sandbox`; see
 `docs/website-environments.md` there. The job pins the Womb commit it uses (`ref:` in `ci.yml`).
 
 With two sandboxes running and their port forwarded as `browse` prints, this checks the printed browser switches, both sign-ins and that one
-sandbox can neither read nor plant the other's session cookies (Playwright Chromium, headless; `ACCOUNTS` is the file `accounts 42` wrote):
+sandbox can neither read nor plant the other's session cookies, nor any cookie on `terracefclub.org` (Playwright Chromium, headless; `ACCOUNTS` is the file `accounts 42` wrote):
 
 ```sh
 cd cms && direnv exec . bun tools/test-sandbox-browser.ts 8443 SPKI_FINGERPRINT ACCOUNTS 42 43
