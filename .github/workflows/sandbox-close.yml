@@ -1,0 +1,21 @@
+name: Sandbox close
+
+# Closing or merging a pull request joins its CI run's concurrency group, which cancels a sandbox still running there.
+# The runner and everything in the sandbox disappear with it.
+on:
+  pull_request:
+    branches: [dev, prod]
+    types: [closed]
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  close:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "Sandbox of pull request ${{ github.event.pull_request.number }} ended."
