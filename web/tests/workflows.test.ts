@@ -16,6 +16,9 @@ test('only the reviewed default-branch workflow can use the sandbox machine key'
   expect(host.jobs.host.environment).toContain('website-sandboxes')
   expect(host.jobs.host.if).toContain("vars.TERRACE_SANDBOX_TARGET != ''")
   expect(host.jobs.decide.if).toContain('head_repository.full_name == github.repository')
+  // Nothing outside a decided job waits in, or cancels, a pull request's queue.
+  expect(host.concurrency).toBeUndefined()
+  expect(host.jobs.host.concurrency.group).toBe('sandbox-host-${{ needs.decide.outputs.number }}')
   // Its checkouts are Womb's reviewed tools; the pull request's build arrives as artifacts only.
   const checkouts = Object.values(host.jobs).flatMap((job: any) => job.steps).filter((step: any) => step.uses?.startsWith('actions/checkout'))
   expect(checkouts.map((step: any) => step.with.repository)).toEqual(['terracefclub/womb'])

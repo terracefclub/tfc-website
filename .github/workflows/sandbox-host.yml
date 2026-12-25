@@ -2,21 +2,13 @@ name: Sandbox host
 
 # The only workflow with the hosted sandbox machine's key (Womb docs/website-environments.md). It runs after CI and after a close,
 # always from this branch's own reviewed file, so no pull request can change it or read the key; what CI built is uploaded as data.
-# Each run looks at the pull request's state now, not at the event, so a late, repeated or displaced run ends in the same place.
+# Each run looks at the pull request's state now, not at the event, so a late or repeated run does nothing.
 on:
   workflow_run:
     workflows: [CI, Sandbox close]
     types: [completed]
 
 permissions: {}
-
-concurrency:
-  group: >-
-    sandbox-host-${{ github.event.workflow_run.event == 'pull_request'
-    && (github.event.workflow_run.pull_requests[0].number || format('run-{0}', github.run_id))
-    || github.event.workflow_run.display_title }}
-  # A close must not wait for a creation. The host itself finishes one before it destroys the result.
-  cancel-in-progress: ${{ github.event.workflow_run.event == 'pull_request_target' }}
 
 jobs:
   decide:
@@ -56,6 +48,11 @@ jobs:
     needs: decide
     # Inert until a hosted machine exists.
     if: vars.TERRACE_SANDBOX_TARGET != '' && contains(fromJSON('["create", "destroy"]'), needs.decide.outputs.action)
+    # Only runs with something to do for this pull request take part, so a rerun of an old commit displaces nothing.
+    concurrency:
+      group: sandbox-host-${{ needs.decide.outputs.number }}
+      # A close must not wait for a creation. The host itself finishes one before it destroys the result.
+      cancel-in-progress: ${{ needs.decide.outputs.action == 'destroy' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     # Holds the key and admits the default branch only, so a branch's own workflow cannot ask for it.
@@ -64,6 +61,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     env:
       ACTION: ${{ needs.decide.outputs.action }}
       NUMBER: ${{ needs.decide.outputs.number }}
@@ -80,7 +78,8 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
           path: upload
-      - name: Check that CI built this pull request's head
+      - name: Check that CI built this pull request's head and that it is still open
+        id: current
         if: env.ACTION == 'create'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -88,7 +87,11 @@ jobs:
         run: |
           revision=$(jq -er 'select(.revision | test("^[0-9a-f]{40}$")).revision' upload/web-release/*.release.json)
           gh api "repos/$GITHUB_REPOSITORY/commits/$revision" --jq '.sha, .parents[].sha' | grep -qx "$HEAD_SHA"
+          # This job may have waited behind another one since it was decided.
+          now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.state + " " + .head.sha')
+          if [ "$now" = "open $HEAD_SHA" ]; then echo "yes=1" >> "$GITHUB_OUTPUT"; else echo "::notice::The pull request moved on."; fi
       - name: Create or destroy the sandbox
+        if: env.ACTION == 'destroy' || steps.current.outputs.yes == '1'
         env:
           TERRACE_SANDBOX_TARGET: ${{ vars.TERRACE_SANDBOX_TARGET }}
           TERRACE_SANDBOX_DOMAIN: ${{ vars.TERRACE_SANDBOX_DOMAIN }}
