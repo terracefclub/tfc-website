@@ -113,7 +113,8 @@ jobs:
             .state/releases/cms/SHA256SUMS
 
   # The pull request's own archives in a disposable copy of the whole site (web, CMS, database, identity, HTTPS), with
-  # synthetic data: create, sign in, publish, update, destroy. Womb docs/website-environments.md; sandbox-close.yml ends it early.
+  # synthetic data: create, sign in, publish, update, destroy. It uses no secret. Womb docs/website-environments.md;
+  # sandbox-close.yml ends it early and sandbox-host.yml keeps a copy for reviewers once a hosted machine exists.
   sandbox:
     if: github.event_name == 'pull_request'
     needs: [web, cms]
@@ -140,21 +141,6 @@ jobs:
           enable_kvm: true
           extra_nix_config: |
             system-features = nixos-test benchmark big-parallel kvm
-      # Inert until a hosted sandbox machine exists. Then the sandbox stays there for reviewers and sandbox-close.yml destroys it.
-      - name: Prepare the hosted sandbox machine's key
-        if: vars.TERRACE_SANDBOX_TARGET != '' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          TARGET: ${{ vars.TERRACE_SANDBOX_TARGET }}
-          KNOWN_HOSTS: ${{ vars.TERRACE_SANDBOX_KNOWN_HOSTS }}
-          SSH_KEY: ${{ secrets.TERRACE_SANDBOX_SSH_KEY }}
-        run: |
-          # Dependabot runs get no secrets; they use this runner instead.
-          [ -n "$SSH_KEY" ] || exit 0
-          umask 077
-          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
-          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/sandbox_key"
-          printf '%s\n' "TERRACE_SANDBOX_TARGET=$TARGET" "TERRACE_SANDBOX_SSH_KEY=$RUNNER_TEMP/sandbox_key" \
-            "TERRACE_SANDBOX_KNOWN_HOSTS=$RUNNER_TEMP/known_hosts" >> "$GITHUB_ENV"
       - name: Run this pull request's sandbox
         run: >-
           womb/tools/website-sandbox --state "$RUNNER_TEMP/sandbox" ci ${{ github.event.pull_request.number }}
@@ -176,3 +162,13 @@ jobs:
           --workdir /workspace
           oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
           bun test identity/test
+      # The realm producer that goes with this build's archives (sandbox-host.yml).
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sandbox-identity
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            identity/tools/production-realm.ts
+            identity/tools/realm-config.ts
+            cms/src/auth/production-input.ts
