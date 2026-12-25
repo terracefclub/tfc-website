@@ -173,6 +173,6 @@ TLS, backups/restore, real enrollment and deployment remain separate release gat
 ## The pull request's own sandbox
 
 The `sandbox` job in Actions runs each pull request's own release archives as a complete site with synthetic data: website, CMS, database,
-sign-in and HTTPS names. It checks sign-in, roles and publishing, applies an update, and destroys everything. Closing the pull request cancels
+sign-in and HTTPS names. It checks sign-in, roles and publishing, recreates it from scratch as an update would, and destroys everything. Closing the pull request cancels
 it. Maintainers can start the same sandbox on a builder and open it in a browser with Womb's `tools/website-sandbox`; see
 `docs/website-environments.md` there. The job pins the Womb commit it uses (`ref:` in `ci.yml`).
