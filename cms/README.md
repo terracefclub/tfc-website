@@ -40,7 +40,7 @@ Open `http://127.0.0.1:3040/admin` and select **Sign in with Terrace**. The loca
 
 On the [local website preview](http://127.0.0.1:4194/), choose **Editor sign-in** to edit a draft. After publishing, choose **View published site** on the website to see the public result. **View sample site** returns to the design calendar. **Members** opens the private community.
 
-Sessions use opaque HttpOnly SameSite cookies, with Secure under HTTPS, distinct names per CMS origin, an eight-hour absolute lifetime and bounded server memory. Access/rotating refresh tokens never reach the browser. Every request verifies the short-lived resource JWT and live Keycloak session. Cookie-authenticated mutations require the exact Origin. This supports one CMS process; restarts sign editors out, and multiple replicas are not supported.
+Sessions use opaque HttpOnly SameSite cookies, with Secure and the host-only `__Host-` prefix under HTTPS, distinct names per CMS origin, an eight-hour absolute lifetime and bounded server memory. Access/rotating refresh tokens never reach the browser. Every request verifies the short-lived resource JWT and live Keycloak session. Cookie-authenticated mutations require the exact Origin. This supports one CMS process; restarts sign editors out, and multiple replicas are not supported.
 
 Run the reproducible real-browser check against that owned, synthetic loopback realm:
 

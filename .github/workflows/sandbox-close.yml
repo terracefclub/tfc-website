@@ -1,13 +1,14 @@
 name: Sandbox close
 
-# Closing or merging a pull request joins its CI run's concurrency group, which cancels a sandbox still running there.
-# The runner and everything in the sandbox disappear with it.
+# Closing or merging a pull request joins its CI run's concurrency group, which first cancels a run still in progress there.
+# A sandbox inside that run disappears with its runner; one on the hosted sandbox machine is destroyed here.
 on:
   pull_request:
     branches: [dev, prod]
     types: [closed]
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.event.pull_request.number }}
@@ -16,6 +17,31 @@ concurrency:
 jobs:
   close:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 45
     steps:
       - run: echo "Sandbox of pull request ${{ github.event.pull_request.number }} ended."
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: vars.TERRACE_SANDBOX_TARGET != '' && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          repository: terracefclub/womb
+          ref: d157b2ad4f420243d060cd468ef132b045054cdf
+          path: womb
+          persist-credentials: false
+      - name: Destroy the hosted sandbox
+        if: vars.TERRACE_SANDBOX_TARGET != '' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          TERRACE_SANDBOX_TARGET: ${{ vars.TERRACE_SANDBOX_TARGET }}
+          KNOWN_HOSTS: ${{ vars.TERRACE_SANDBOX_KNOWN_HOSTS }}
+          SSH_KEY: ${{ secrets.TERRACE_SANDBOX_SSH_KEY }}
+        run: |
+          # Without the key (Dependabot) no hosted sandbox was created either.
+          [ -n "$SSH_KEY" ] || exit 0
+          umask 077
+          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/sandbox_key"
+          export TERRACE_SANDBOX_KNOWN_HOSTS="$RUNNER_TEMP/known_hosts" TERRACE_SANDBOX_SSH_KEY="$RUNNER_TEMP/sandbox_key"
+          for attempt in 1 2 3; do
+            womb/tools/website-sandbox destroy ${{ github.event.pull_request.number }} && exit 0
+            sleep 30
+          done
+          exit 1

@@ -11,6 +11,7 @@
     "tools/test-menus-browser.ts",
     "tools/test-reports-browser.ts",
     "tools/test-release-media.ts",
+    "tools/test-sandbox-browser.ts",
     "../tools/release/**/*.ts",
     "../identity/tools/app-env-keys.ts"
   ],

@@ -60,7 +60,8 @@ export function createProvider(settings: EditorialSettings): EditorialProvider {
 export function createEditorialSession(settings: EditorialSettings, provider: EditorialProvider, now = Date.now) {
   const pending = new Store<Transaction>(300_000, now)
   const sessions = new Store<Session>(lifetime, now)
-  const name = `terrace_cms_${createHash('sha256').update(settings.origin).digest('hex').slice(0, 10)}`
+  // `__Host-` (HTTPS only): the browser refuses this cookie from any other subdomain, such as a pull-request sandbox.
+  const name = `${settings.secure ? '__Host-' : ''}terrace_cms_${createHash('sha256').update(settings.origin).digest('hex').slice(0, 10)}`
   const loginName = `${name}_login`
   function read(headers: Headers, cookie: string) { return headers.get('cookie')?.split(';').map((v) => v.trim()).find((v) => v.startsWith(`${cookie}=`))?.slice(cookie.length + 1) }
   function cookie(key: string, value: string, age: number) { return `${key}=${value}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Lax${settings.secure ? '; Secure' : ''}` }

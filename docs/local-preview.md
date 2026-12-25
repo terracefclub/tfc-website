@@ -176,3 +176,10 @@ The `sandbox` job in Actions runs each pull request's own release archives as a 
 sign-in and HTTPS names. It checks sign-in, roles and publishing, recreates it from scratch as an update would, and destroys everything. Closing the pull request cancels
 it. Maintainers can start the same sandbox on a builder and open it in a browser with Womb's `tools/website-sandbox`; see
 `docs/website-environments.md` there. The job pins the Womb commit it uses (`ref:` in `ci.yml`).
+
+With two sandboxes running and their port forwarded as `browse` prints, this checks the printed browser switches, both sign-ins and that one
+sandbox can neither read nor plant the other's session cookies (Playwright Chromium, headless; `ACCOUNTS` is the file `accounts 42` wrote):
+
+```sh
+cd cms && direnv exec . bun tools/test-sandbox-browser.ts 8443 SPKI_FINGERPRINT ACCOUNTS 42 43
+```

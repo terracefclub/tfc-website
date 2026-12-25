@@ -6,8 +6,11 @@ import { memberApi, MemberApiError } from './member-api';
 const pending = new ExpiringStore<{ verifier: string; state: string; nonce: string; returnTo: string }>(5 * 60_000);
 type Session = { subject: string; accessToken: string; refreshToken: string; expiresAt: number; refresh?: Promise<void> };
 const sessions = new ExpiringStore<Session>(8 * 60 * 60_000);
-const sessionCookie = 'terrace_member';
-const loginCookie = 'terrace_login';
+// `__Host-` makes the browser keep a cookie to this exact host: it refuses one set with a Domain, so a page on another
+// subdomain (a pull-request sandbox) can neither read nor plant it. It needs HTTPS and Path=/; local previews use plain HTTP.
+const hostCookie = (name: string) => process.env.MEMBER_AUTH_ORIGIN?.startsWith('https:') ? `__Host-${name}` : name;
+const sessionCookie = () => hostCookie('terrace_member');
+const loginCookie = () => hostCookie('terrace_login');
 let clientPromise: Promise<oidc.Configuration> | undefined;
 
 export function authSettings() {
@@ -36,22 +39,22 @@ async function client() {
   return clientPromise;
 }
 
-function cookieOptions(path: string, maxAge: number) { return { path, maxAge, httpOnly: true, sameSite: 'lax' as const, secure: authSettings().secure }; }
+function cookieOptions(maxAge: number) { return { path: '/', maxAge, httpOnly: true, sameSite: 'lax' as const, secure: authSettings().secure }; }
 
 export async function beginMemberLogin(cookies: Cookies, returnTo: string | null, switchAccount = false): Promise<string> {
   const config = await client();
   const settings = authSettings();
   if (switchAccount) {
-    const previous = sessions.take(cookies.get(sessionCookie));
-    cookies.delete(sessionCookie, { path: '/' });
+    const previous = sessions.take(cookies.get(sessionCookie()));
+    cookies.delete(sessionCookie(), { path: '/' });
     if (previous) await oidc.tokenRevocation(config, previous.refreshToken, { token_type_hint: 'refresh_token' }).catch(() => undefined);
   }
   const verifier = oidc.randomPKCECodeVerifier();
   const state = oidc.randomState();
   const nonce = oidc.randomNonce();
-  pending.delete(cookies.get(loginCookie));
+  pending.delete(cookies.get(loginCookie()));
   const id = pending.put({ verifier, state, nonce, returnTo: safeMemberReturn(returnTo, settings.origin) });
-  cookies.set(loginCookie, id, cookieOptions('/auth', 300));
+  cookies.set(loginCookie(), id, cookieOptions(300));
   return oidc.buildAuthorizationUrl(config, { redirect_uri: `${settings.origin}/auth/callback`, scope: 'openid profile', code_challenge: await oidc.calculatePKCECodeChallenge(verifier), code_challenge_method: 'S256', state, nonce, ...(switchAccount ? { prompt: 'login' } : {}) }).href;
 }
 
@@ -64,8 +67,8 @@ async function currentMember(accessToken: string): Promise<NonNullable<App.Local
 }
 
 export async function completeMemberLogin(cookies: Cookies, url: URL): Promise<string> {
-  const transaction = pending.take(cookies.get(loginCookie));
-  cookies.delete(loginCookie, { path: '/auth' });
+  const transaction = pending.take(cookies.get(loginCookie()));
+  cookies.delete(loginCookie(), { path: '/' });
   if (!transaction) throw new MemberApiError(400);
   const settings = authSettings();
   if (url.origin !== settings.origin || url.pathname !== '/auth/callback') throw new MemberApiError(400);
@@ -84,16 +87,16 @@ export async function completeMemberLogin(cookies: Cookies, url: URL): Promise<s
     await oidc.tokenRevocation(config, tokens.refresh_token, { token_type_hint: 'refresh_token' }).catch(() => undefined);
     throw failure;
   }
-  sessions.delete(cookies.get(sessionCookie));
+  sessions.delete(cookies.get(sessionCookie()));
   const id = sessions.put({ subject, accessToken: tokens.access_token, refreshToken: tokens.refresh_token, expiresAt: Date.now() + tokens.expires_in * 1000 });
-  cookies.set(sessionCookie, id, cookieOptions('/', 8 * 60 * 60));
+  cookies.set(sessionCookie(), id, cookieOptions(8 * 60 * 60));
   return transaction.returnTo;
 }
 
 export async function resolveMemberSession(cookies: Cookies): Promise<{ member: NonNullable<App.Locals['member']>; accessToken: string } | null> {
-  const id = cookies.get(sessionCookie);
+  const id = cookies.get(sessionCookie());
   const session = sessions.get(id);
-  if (!session) { if (id) cookies.delete(sessionCookie, { path: '/' }); return null; }
+  if (!session) { if (id) cookies.delete(sessionCookie(), { path: '/' }); return null; }
   try {
     if (session.expiresAt <= Date.now() + 10_000) {
       if (!session.refresh) session.refresh = (async () => {
@@ -111,16 +114,16 @@ export async function resolveMemberSession(cookies: Cookies): Promise<{ member: 
   } catch (failure) {
     if (failure instanceof MemberApiError && failure.status === 503) throw failure;
     sessions.delete(id);
-    cookies.delete(sessionCookie, { path: '/' });
+    cookies.delete(sessionCookie(), { path: '/' });
     return null;
   }
 }
 
 export async function endMemberSession(cookies: Cookies): Promise<string> {
-  const session = sessions.take(cookies.get(sessionCookie));
-  cookies.delete(sessionCookie, { path: '/' });
-  pending.delete(cookies.get(loginCookie));
-  cookies.delete(loginCookie, { path: '/auth' });
+  const session = sessions.take(cookies.get(sessionCookie()));
+  cookies.delete(sessionCookie(), { path: '/' });
+  pending.delete(cookies.get(loginCookie()));
+  cookies.delete(loginCookie(), { path: '/' });
   const config = await client();
   if (session) await oidc.tokenRevocation(config, session.refreshToken, { token_type_hint: 'refresh_token' }).catch(() => undefined);
   const settings = authSettings();
