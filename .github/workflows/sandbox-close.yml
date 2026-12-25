@@ -24,7 +24,7 @@ jobs:
         if: vars.TERRACE_SANDBOX_TARGET != '' && github.event.pull_request.head.repo.full_name == github.repository
         with:
           repository: terracefclub/womb
-          ref: 01554b77d79800918f5616d33bc94e36fc4fec0e
+          ref: d157b2ad4f420243d060cd468ef132b045054cdf
           path: womb
           persist-credentials: false
       - name: Destroy the hosted sandbox
