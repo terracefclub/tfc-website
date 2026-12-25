@@ -64,6 +64,9 @@ test('opaque cookies are HttpOnly, secure, fixed lifetime and no token enters re
     expect(response.headers.get('referrer-policy')).toBe('no-referrer')
     for (const cookie of response.headers.getSetCookie()) {
       expect(cookie).toContain('HttpOnly; SameSite=Lax; Secure')
+      // What a browser requires of `__Host-`: Secure, Path=/ and no Domain.
+      expect(cookie).toMatch(/^__Host-terrace_cms_[^;]+; Path=\/; /)
+      expect(cookie).not.toMatch(/domain=/i)
       expect(cookie).not.toContain('synthetic-access')
       expect(cookie).not.toContain('synthetic-refresh')
     }
@@ -146,6 +149,7 @@ test('login and session stores are bounded and preview origins use distinct cook
   expect((await f.session.begin(new Headers())).status).toBe(303)
   const other = createEditorialSession({ ...settings, origin: 'http://127.0.0.1:3040', secure: false }, f.provider)
   expect(other.name).not.toBe(f.session.name)
+  expect(other.name).toMatch(/^terrace_cms_/)
 })
 
 test('starting a new login invalidates the previous session even if the new identity is denied', async () => {

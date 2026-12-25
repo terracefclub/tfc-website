@@ -102,32 +102,45 @@ test('configuration is absent-safe and requires TLS outside loopback', () => {
 test('authorization uses state, nonce and PKCE; cookie is opaque and protected; replay fails', async () => {
   const session = jar(); const callback = await begin(session.cookies);
   expect(nextNonce).toBeTruthy(); expect(nextChallenge).toHaveLength(43);
-  expect(session.options.get('terrace_login')).toMatchObject({ httpOnly: true, secure: true, sameSite: 'lax', path: '/auth', maxAge: 300 });
+  expect(session.options.get('__Host-terrace_login')).toMatchObject({ httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: 300 });
+  // Any Domain would make the browser refuse a `__Host-` cookie.
+  for (const options of session.options.values()) expect(options).not.toHaveProperty('domain');
   expect(await completeMemberLogin(session.cookies, callback)).toBe('/members/stories/?page=2');
-  expect(session.values.get('terrace_member')).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  expect(session.options.get('terrace_member')).toMatchObject({ httpOnly: true, secure: true, sameSite: 'lax', path: '/' });
+  expect(session.values.get('__Host-terrace_member')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(session.options.get('__Host-terrace_member')).toMatchObject({ httpOnly: true, secure: true, sameSite: 'lax', path: '/' });
   expect((await resolveMemberSession(session.cookies))?.member.id).toBe(4);
   await expect(completeMemberLogin(session.cookies, callback)).rejects.toMatchObject({ status: 400 });
   const logout = new URL(await endMemberSession(session.cookies));
   expect(logout.searchParams.has('id_token_hint')).toBe(false);
-  expect(session.values.has('terrace_member')).toBe(false);
+  expect(session.values.has('__Host-terrace_member')).toBe(false);
   expect(await resolveMemberSession(session.cookies)).toBeNull();
   expect(revoked).toBeGreaterThan(0);
+});
+test('a cookie another subdomain could plant is ignored; plain HTTP previews keep the plain names', async () => {
+  const session = jar(); const callback = await begin(session.cookies); await completeMemberLogin(session.cookies, callback);
+  const planted = jar(); planted.values.set('terrace_member', session.values.get('__Host-terrace_member')!);
+  expect(await resolveMemberSession(planted.cookies)).toBeNull();
+  process.env.MEMBER_AUTH_ORIGIN = 'http://127.0.0.1:4194';
+  try {
+    const local = jar(); await beginMemberLogin(local.cookies, '/members/');
+    expect([...local.values.keys()]).toEqual(['terrace_login']);
+    expect(local.options.get('terrace_login')).toMatchObject({ secure: false, path: '/' });
+  } finally { process.env.MEMBER_AUTH_ORIGIN = authOrigin; }
 });
 test('wrong state is rejected and consumes the transaction', async () => {
   const session = jar(); const callback = await begin(session.cookies); callback.searchParams.set('state', 'wrong');
   await expect(completeMemberLogin(session.cookies, callback)).rejects.toMatchObject({ status: 400 });
-  expect(session.values.has('terrace_member')).toBe(false);
+  expect(session.values.has('__Host-terrace_member')).toBe(false);
   await expect(completeMemberLogin(session.cookies, callback)).rejects.toMatchObject({ status: 400 });
 });
 test.each(['nonce', 'signature', 'audience', 'expired'] as const)('rejects invalid ID token %s', async (failure) => {
   malformed = failure; const session = jar(); const callback = await begin(session.cookies);
-  try { await expect(completeMemberLogin(session.cookies, callback)).rejects.toMatchObject({ status: 400 }); expect(session.values.has('terrace_member')).toBe(false); }
+  try { await expect(completeMemberLogin(session.cookies, callback)).rejects.toMatchObject({ status: 400 }); expect(session.values.has('__Host-terrace_member')).toBe(false); }
   finally { malformed = ''; }
 });
 test('unapproved identities cannot obtain sessions and their refresh token is revoked', async () => {
   approved = false; const session = jar(); const callback = await begin(session.cookies); const before = revoked;
-  try { await expect(completeMemberLogin(session.cookies, callback)).rejects.toMatchObject({ status: 403 }); expect(revoked).toBe(before + 1); expect(session.values.has('terrace_member')).toBe(false); }
+  try { await expect(completeMemberLogin(session.cookies, callback)).rejects.toMatchObject({ status: 403 }); expect(revoked).toBe(before + 1); expect(session.values.has('__Host-terrace_member')).toBe(false); }
   finally { approved = true; }
 });
 test('near-expiry sessions refresh once and removal of approval ends the session', async () => {
@@ -136,7 +149,7 @@ test('near-expiry sessions refresh once and removal of approval ends the session
   const results = await Promise.all([resolveMemberSession(session.cookies), resolveMemberSession(session.cookies)]);
   expect(results.every(value => value?.member.id === 4)).toBe(true); expect(refreshed).toBe(before + 1);
   approved = false;
-  try { expect(await resolveMemberSession(session.cookies)).toBeNull(); expect(session.values.has('terrace_member')).toBe(false); }
+  try { expect(await resolveMemberSession(session.cookies)).toBeNull(); expect(session.values.has('__Host-terrace_member')).toBe(false); }
   finally { approved = true; }
 });
 test('CMS helper rejects unapproved routes and normalization escapes', async () => {
@@ -160,13 +173,13 @@ test('explicit account switching ends the prior local session and creates a fres
   await completeMemberLogin(session.cookies, callback);
   const ordinary = new URL(await beginMemberLogin(session.cookies, '/members/'));
   expect(ordinary.searchParams.has('prompt')).toBe(false);
-  const previousTransaction = session.values.get('terrace_login');
+  const previousTransaction = session.values.get('__Host-terrace_login');
   const before = revoked;
   const switched = new URL(await beginMemberLogin(session.cookies, '/members/', true));
   expect(switched.searchParams.get('prompt')).toBe('login');
   for (const key of ['state', 'nonce', 'code_challenge']) expect(switched.searchParams.get(key)).not.toBe(ordinary.searchParams.get(key));
-  expect(session.values.get('terrace_login')).not.toBe(previousTransaction);
-  expect(session.values.has('terrace_member')).toBe(false);
+  expect(session.values.get('__Host-terrace_login')).not.toBe(previousTransaction);
+  expect(session.values.has('__Host-terrace_member')).toBe(false);
   expect(await resolveMemberSession(session.cookies)).toBeNull();
   expect(revoked).toBe(before + 1);
 });
