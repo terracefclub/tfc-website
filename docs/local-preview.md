@@ -169,3 +169,10 @@ same checkout's identity environment and fixture file; their commands are in
 This is a local development stack: HTTP, Keycloak's local H2 database and bounded
 in-memory application sessions are unchanged. Production identity/PostgreSQL,
 TLS, backups/restore, real enrollment and deployment remain separate release gates.
+
+## The pull request's own sandbox
+
+The `sandbox` job in Actions runs each pull request's own release archives as a complete site with synthetic data: website, CMS, database,
+sign-in and HTTPS names. It checks sign-in, roles and publishing, applies an update, and destroys everything. Closing the pull request cancels
+it. Maintainers can start the same sandbox on a builder and open it in a browser with Womb's `tools/website-sandbox`; see
+`docs/website-environments.md` there. The job pins the Womb commit it uses (`ref:` in `ci.yml`).
