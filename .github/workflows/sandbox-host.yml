@@ -89,10 +89,17 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/commits/$revision" --jq '.sha, .parents[].sha' | grep -qx "$HEAD_SHA"
           # This job may have waited behind another one since it was decided.
           now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.state + " " + .head.sha')
-          if [ "$now" = "open $HEAD_SHA" ]; then echo "yes=1" >> "$GITHUB_OUTPUT"; else echo "::notice::The pull request moved on."; fi
+          case "$now" in
+            "open $HEAD_SHA") action=create ;;
+            closed\ *) action=destroy ;;
+            *) action=none ;;
+          esac
+          echo "The pull request is $now: $action."
+          echo "action=$action" >> "$GITHUB_OUTPUT"
       - name: Create or destroy the sandbox
-        if: env.ACTION == 'destroy' || steps.current.outputs.yes == '1'
+        if: steps.current.outputs.action != 'none'
         env:
+          ACTION: ${{ steps.current.outputs.action || env.ACTION }}
           TERRACE_SANDBOX_TARGET: ${{ vars.TERRACE_SANDBOX_TARGET }}
           TERRACE_SANDBOX_DOMAIN: ${{ vars.TERRACE_SANDBOX_DOMAIN }}
           KNOWN_HOSTS: ${{ vars.TERRACE_SANDBOX_KNOWN_HOSTS }}
