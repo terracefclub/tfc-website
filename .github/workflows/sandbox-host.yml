@@ -1,58 +1,58 @@
 name: Sandbox host
 
-# The only workflow with the hosted sandbox machine's key (Womb docs/website-environments.md). It runs after CI and after a close,
-# always from this branch's own reviewed file, so no pull request can change it or read the key; what CI built is uploaded as data.
-# Each run looks at the pull request's state now, not at the event, so a late or repeated run does nothing.
+# The only workflow with the hosted sandbox machine's key (Womb docs/website-environments.md). It always runs from this branch's
+# own reviewed file, so no pull request can change it or read the key; what CI built is uploaded as data.
+# After CI passes it creates that pull request's sandbox. After any close, and on a timer, it destroys the sandbox of every pull
+# request closed in the last two days: it asks for the state, so a close that sent no event, or whose run was lost, counts too.
 on:
   workflow_run:
     workflows: [CI, Sandbox close]
     types: [completed]
+  schedule:
+    - cron: '11,41 * * * *'
 
 permissions: {}
 
 jobs:
   decide:
-    # Never for forks: their code does not run on the hosted machine.
     if: >-
-      github.event.workflow_run.head_repository.full_name == github.repository
-      && contains(fromJSON('["pull_request", "pull_request_target"]'), github.event.workflow_run.event)
+      github.event_name == 'schedule' && vars.TERRACE_SANDBOX_TARGET != ''
+      || github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       pull-requests: read
     outputs:
-      action: ${{ steps.decide.outputs.action }}
-      number: ${{ steps.decide.outputs.number }}
+      create: ${{ steps.decide.outputs.create }}
+      closed: ${{ steps.decide.outputs.closed }}
     steps:
       - id: decide
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event.workflow_run.event }}
+          WORKFLOW: ${{ github.event.workflow_run.path }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
-          FROM_CI: ${{ github.event.workflow_run.pull_requests[0].number }}
-          FROM_CLOSE: ${{ github.event.workflow_run.display_title }}
+          NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
         run: |
-          if [ "$EVENT" = pull_request ]; then number=$FROM_CI; else number=$FROM_CLOSE; fi
-          if ! [[ $number =~ ^[1-9][0-9]{0,5}$ ]]; then echo "No open pull request belongs to this run."; exit 0; fi
-          read -r state head repository < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq '[.state, .head.sha, .head.repo.full_name // "none"] | join(" ")')
-          action=none
-          if [ "$repository" != "$GITHUB_REPOSITORY" ]; then echo "A fork."
-          elif [ "$state" = closed ]; then action=destroy
-          elif [ "$state" = open ] && [ "$EVENT $CONCLUSION $RUN_HEAD" = "pull_request success $head" ]; then action=create
+          # Never for forks: their code does not run on the hosted machine.
+          if [ "$WORKFLOW" = .github/workflows/ci.yml ]; then
+            if ! [[ $CONCLUSION = success && $NUMBER =~ ^[1-9][0-9]{0,5}$ ]]; then echo "Nothing to create."; exit 0; fi
+            now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '[.state, .head.sha, .head.repo.full_name // "none"] | join(" ")')
+            echo "Pull request $NUMBER is $now."
+            if [ "$now" = "open $RUN_HEAD $GITHUB_REPOSITORY" ]; then echo "create=$NUMBER" | tee -a "$GITHUB_OUTPUT"; fi
+          else
+            closed=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=closed&sort=updated&direction=desc&per_page=100" \
+              --jq '[.[] | select(.head.repo.full_name == env.GITHUB_REPOSITORY and (.closed_at | fromdateiso8601) > now - 172800) | .number] | join(" ")')
+            echo "closed=$closed" | tee -a "$GITHUB_OUTPUT"
           fi
-          echo "Pull request $number is $state: $action."
-          printf 'action=%s\nnumber=%s\n' "$action" "$number" >> "$GITHUB_OUTPUT"
 
   host:
     needs: decide
     # Inert until a hosted machine exists.
-    if: vars.TERRACE_SANDBOX_TARGET != '' && contains(fromJSON('["create", "destroy"]'), needs.decide.outputs.action)
-    # Only runs with something to do for this pull request take part, so a rerun of an old commit displaces nothing.
+    if: vars.TERRACE_SANDBOX_TARGET != '' && (needs.decide.outputs.create != '' || needs.decide.outputs.closed != '')
+    # Creations of one pull request follow each other. Teardown never waits here; the host finishes a creation, then destroys it.
     concurrency:
-      group: sandbox-host-${{ needs.decide.outputs.number }}
-      # A close must not wait for a creation. The host itself finishes one before it destroys the result.
-      cancel-in-progress: ${{ needs.decide.outputs.action == 'destroy' }}
+      group: sandbox-host-${{ needs.decide.outputs.create || 'teardown' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     # Holds the key and admits the default branch only, so a branch's own workflow cannot ask for it.
@@ -63,8 +63,9 @@ jobs:
       contents: read
       pull-requests: read
     env:
-      ACTION: ${{ needs.decide.outputs.action }}
-      NUMBER: ${{ needs.decide.outputs.number }}
+      CREATE: ${{ needs.decide.outputs.create }}
+      CLOSED: ${{ needs.decide.outputs.closed }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -73,33 +74,21 @@ jobs:
           path: womb
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: env.ACTION == 'create'
+        if: env.CREATE != ''
         with:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
           path: upload
-      - name: Check that CI built this pull request's head and that it is still open
-        id: current
-        if: env.ACTION == 'create'
+      - name: Check that CI built this pull request's head
+        if: env.CREATE != ''
         env:
-          GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           revision=$(jq -er 'select(.revision | test("^[0-9a-f]{40}$")).revision' upload/web-release/*.release.json)
           gh api "repos/$GITHUB_REPOSITORY/commits/$revision" --jq '.sha, .parents[].sha' | grep -qx "$HEAD_SHA"
-          # This job may have waited behind another one since it was decided.
-          now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.state + " " + .head.sha')
-          case "$now" in
-            "open $HEAD_SHA") action=create ;;
-            closed\ *) action=destroy ;;
-            *) action=none ;;
-          esac
-          echo "The pull request is $now: $action."
-          echo "action=$action" >> "$GITHUB_OUTPUT"
-      - name: Create or destroy the sandbox
-        if: steps.current.outputs.action != 'none'
+      - name: Create or destroy sandboxes
         env:
-          ACTION: ${{ steps.current.outputs.action || env.ACTION }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           TERRACE_SANDBOX_TARGET: ${{ vars.TERRACE_SANDBOX_TARGET }}
           TERRACE_SANDBOX_DOMAIN: ${{ vars.TERRACE_SANDBOX_DOMAIN }}
           KNOWN_HOSTS: ${{ vars.TERRACE_SANDBOX_KNOWN_HOSTS }}
@@ -110,16 +99,24 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > "$TERRACE_SANDBOX_KNOWN_HOSTS"
           printf '%s\n' "${SSH_KEY:?The website-sandboxes environment has no key.}" > "$TERRACE_SANDBOX_SSH_KEY"
           unset SSH_KEY
-          if [ "$ACTION" = create ]; then
+          # Asked again right before each step: this job may have waited, and a pull request can close or reopen meanwhile.
+          now() { gh api "repos/$GITHUB_REPOSITORY/pulls/$1" --jq '.state + " " + .head.sha'; }
+          if [ -n "$CREATE" ]; then
+            state=$(now "$CREATE")
+            if [ "$state" != "open $HEAD_SHA" ]; then echo "::notice::The pull request moved on."; exit 0; fi
             status=0
-            womb/tools/website-sandbox create "$NUMBER" upload/web-release/*.tar.gz upload/cms-release/*.tar.gz upload/sandbox-identity || status=$?
+            womb/tools/website-sandbox create "$CREATE" upload/web-release/*.tar.gz upload/cms-release/*.tar.gz upload/sandbox-identity || status=$?
             if [ "$status" = 4 ]; then echo "::notice::Every hosted sandbox slot is in use. CI already checked this pull request in its own runner."; exit 0; fi
             [ "$status" = 0 ] || exit "$status"
-            womb/tools/website-sandbox check "$NUMBER"
+            state=$(now "$CREATE")
+            if [[ $state = closed* ]]; then womb/tools/website-sandbox destroy "$CREATE"; exit; fi
+            womb/tools/website-sandbox check "$CREATE"
           else
-            for attempt in 1 2 3 4 5; do
-              womb/tools/website-sandbox destroy "$NUMBER" && exit 0
-              sleep $((attempt * 30))
+            failed=0
+            for number in $CLOSED; do
+              state=$(now "$number") || { failed=1; continue; }
+              if [[ $state = closed* ]]; then womb/tools/website-sandbox destroy "$number" || failed=1; fi
             done
-            exit 1
+            # The next run tries again whatever failed.
+            exit "$failed"
           fi

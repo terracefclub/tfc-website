@@ -1,11 +1,10 @@
 name: Sandbox close
-run-name: ${{ github.event.pull_request.number }}
 
 # Closing or merging a pull request joins its CI run's concurrency group, which cancels a run still in progress there, and with
-# it the sandbox inside that runner. sandbox-host.yml then destroys a hosted one; it reads the number from this run's name.
-# pull_request_target, because pull_request does not run for a pull request with a merge conflict. No checkout, no secret.
+# it the sandbox inside that runner. sandbox-host.yml then destroys hosted ones. GitHub does not start this for a pull request
+# with a merge conflict, and refuses pull_request_target in public repositories, so sandbox-host.yml also runs on a timer.
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
 
 permissions: {}
