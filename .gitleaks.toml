@@ -1,0 +1,26 @@
+title = "TFC website"
+
+[extend]
+useDefault = true
+
+# Kinds of secret this repository's history holds that the default rules missed.
+# tools/scan-secrets also refuses databases, .env files and key files by name.
+[[rules]]
+id = "django-secret-key"
+description = "Literal Django secret key"
+regex = '''SECRET_KEY\b["']?\s*[:=]\s*(?:"[^"\n]{32,}"|'[^'\n]{32,}'|[^\s"'$<\[{(./][^\s"'./]{31,})'''
+
+[[rules]]
+id = "password-hash"
+description = "Stored password hash"
+regex = '''pbkdf2_sha(?:1|256)\$\d+\$[A-Za-z0-9]+\$[A-Za-z0-9+/=]{20,}|\$argon2(?:i|d|id)\$v=\d+\$[^$\s"']+\$[A-Za-z0-9+/]{16,}\$[A-Za-z0-9+/]{16,}|\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}'''
+
+[[rules]]
+id = "tinymce-api-key"
+description = "TinyMCE Cloud API key"
+regex = '''(?i)(?:tinycloud|tinymce)_api_key["']?\s*[:=]\s*["']?[a-z0-9]{48}\b'''
+
+# A made-up value in a test that asserts it never reaches the output.
+[[allowlists]]
+targetRules = ["generic-api-key"]
+paths = ['''^cms/test/release-migrate-failure\.test\.ts$''']

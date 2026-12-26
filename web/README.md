@@ -74,7 +74,7 @@ direnv exec . bun run build
 
 The web GitLab job checks, tests, and builds `web/` with a digest-pinned Bun image. Its build artifact expires after seven days. The former Heroku, Docker, and Terraform pipeline is archived at `.gitlab/legacy-ci.yml` as an inert reference; GitLab does not include or execute it.
 
-Commit through the web shell (`direnv exec web git commit ...` at the repository root). Its local hook path runs web checks and tests for staged web/CI changes and scans the entire staged patch with gitleaks in redacted mode. The hook configuration lives in `devenv.nix`; it does not reformat the legacy code. Automatic hook installation is disabled because this repository's bare Git directory is shared by every worktree; the shell appends a temporary `core.hooksPath` without changing shared Git config.
+Commit through the web shell (`direnv exec web git commit ...` at the repository root). Its local hook path runs web checks and tests for staged web/CI changes and runs `tools/scan-secrets staged` (redacted gitleaks with the rules in `.gitleaks.toml`, and no databases, `.env` or key files). CI runs `tools/scan-secrets all` over the whole history in the `identity-policy` check. The hook configuration lives in `devenv.nix`; it does not reformat the legacy code. Automatic hook installation is disabled because this repository's bare Git directory is shared by every worktree; the shell appends a temporary `core.hooksPath` without changing shared Git config.
 
 ## Content boundary
 
