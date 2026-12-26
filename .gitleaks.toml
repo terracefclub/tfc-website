@@ -8,7 +8,7 @@ useDefault = true
 [[rules]]
 id = "django-secret-key"
 description = "Literal Django secret key"
-regex = '''\bSECRET_KEY\b["']?\s*[:=]\s*(?:"[^"\n]{32,}"|'[^'\n]{32,}'|[^\s"'$<\[{(][^\s"']{31,})'''
+regex = '''SECRET_KEY\b["']?\s*[:=]\s*(?:"[^"\n]{32,}"|'[^'\n]{32,}'|[^\s"'$<\[{(./][^\s"'./]{31,})'''
 
 [[rules]]
 id = "password-hash"
@@ -18,7 +18,7 @@ regex = '''pbkdf2_sha(?:1|256)\$\d+\$[A-Za-z0-9]+\$[A-Za-z0-9+/=]{20,}|\$argon2(
 [[rules]]
 id = "tinymce-api-key"
 description = "TinyMCE Cloud API key"
-regex = '''(?i)\b(?:tinycloud|tinymce)_api_key["']?\s*[:=]\s*["']?[a-z0-9]{48}\b'''
+regex = '''(?i)(?:tinycloud|tinymce)_api_key["']?\s*[:=]\s*["']?[a-z0-9]{48}\b'''
 
 # A made-up value in a test that asserts it never reaches the output.
 [[allowlists]]

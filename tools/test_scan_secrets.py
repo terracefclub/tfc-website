@@ -64,7 +64,10 @@ class ScanSecrets(unittest.TestCase):
             ("settings.py", f"SECRET_KEY = '{key[:20]}$(!{key[20:45]}'\n", key[20:45]),
             ("deploy.yml", f"  TINYCLOUD_API_KEY: {key[:48].lower()}\n", key[:48].lower()),
             ("fixtures.json", f'"password": "pbkdf2_sha256$216000${key[:12]}${key[12:56]}="\n', key[12:56]),
+            ("app.env.yml", f"DJANGO_SECRET_KEY={key[:40]}\n", key[:40]),
             ("db.sqlite3", "\0binary", None),
+            ("data/APP.DB", "\0binary", None),
+            ("prod.env", "A=1\n", None),
             (".env", "A=1\n", None),
             ("terraform.tfvars", "a = 1\n", None),
         ):
