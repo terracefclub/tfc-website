@@ -1,0 +1,37 @@
+# Historic findings on dev; none is in the current tree. Only rotating helps:
+# heroku.yml and dev.py (retired site's Django and TinyMCE keys), fixtures.json
+# (one real password hash; the generic-api-key lines are page UUIDs).
+d48d7fd1cb25a78348d4ae4d2ffc715feb85af05:heroku.yml:tinymce-api-key:11
+d48d7fd1cb25a78348d4ae4d2ffc715feb85af05:heroku.yml:django-secret-key:10
+be1f2f51ba4d906097a59b312225335ddfd6d58e:website/base/fixtures/fixtures.json:generic-api-key:27
+be1f2f51ba4d906097a59b312225335ddfd6d58e:website/base/fixtures/fixtures.json:generic-api-key:60
+2ae7803ea41e478c42c1ea60cf13681dd4d037c7:website/settings/dev.py:django-secret-key:7
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:password-hash:8257
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:3644
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:3676
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:3708
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:3740
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:3772
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:3804
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:3836
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:3868
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:3900
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:3932
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:3964
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:3996
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4028
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4060
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4092
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4124
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4156
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4188
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4220
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4252
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4284
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4316
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4348
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4380
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4412
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4444
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4508
+7b08b7a80468f22fb36b83baa09f1878da434236:website/base/fixtures/fixtures.json:generic-api-key:4540

@@ -41,3 +41,9 @@ docs/_build/
 terraform/.terraform
 
 .vite/
+
+### LOCAL SECRETS AND DATABASES ###
+.env
+.env.*
+!.env.example
+*.sqlite3
