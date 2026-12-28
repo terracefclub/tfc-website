@@ -1,6 +1,7 @@
-{ pkgs, config, ... }: {
+{ pkgs, inputs, config, ... }: {
   languages.javascript = {
     enable = true;
+    package = inputs.nixpkgs-node.legacyPackages.${pkgs.stdenv.system}.nodejs-slim_24;
     bun = { enable = true; install.enable = true; };
   };
   languages.typescript.enable = true;

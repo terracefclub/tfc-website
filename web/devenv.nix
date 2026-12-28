@@ -1,4 +1,4 @@
-{ pkgs, config, lib, ... }:
+{ pkgs, inputs, config, lib, ... }:
 let
   # English-only data keeps the OCR engine small. The engine version comes from
   # the nixpkgs revision pinned in devenv.lock, so every checkout gets the same one.
@@ -6,6 +6,7 @@ let
 in {
   languages.javascript = {
     enable = true;
+    package = inputs.nixpkgs-node.legacyPackages.${pkgs.stdenv.system}.nodejs-slim_24;
     bun = {
       enable = true;
       install.enable = true;
