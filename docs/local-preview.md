@@ -175,7 +175,7 @@ TLS, backups/restore, real enrollment and deployment remain separate release gat
 The `sandbox` job in Actions runs each pull request's own release archives as a complete site with synthetic data: website, CMS, database,
 sign-in and HTTPS names. It checks sign-in, roles and publishing, recreates it from scratch as an update would, and destroys everything. It uses no secret.
 Closing the pull request cancels it. `sandbox-host.yml` additionally keeps a copy on a hosted machine for reviewers once one exists: it is the only
-workflow with that machine's key, runs from the default branch only, and never for forks. Maintainers can start the same sandbox on a builder and open it in a browser with Womb's `tools/website-sandbox`; see
+workflow with that machine's key, runs from the default branch only, and never for forks. Each pull request has its own copy, two from one branch included: each CI run records its number in an artifact. Maintainers can start the same sandbox on a builder and open it in a browser with Womb's `tools/website-sandbox`; see
 `docs/website-environments.md` there. The job pins the Womb commit it uses (`ref:` in `ci.yml`).
 
 With two sandboxes running and their port forwarded as `browse` prints, this checks the printed browser switches, both sign-ins and that one
