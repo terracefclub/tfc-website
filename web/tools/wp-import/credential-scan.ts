@@ -38,7 +38,7 @@ const rules: Rule[] = [
   // "password is X", "passwords are X", "password for the wifi is currently X", "password - X".
   { rule: 'credential in a sentence', sentence: true, pattern: new RegExp(`\\b${proseWords}s?\\b(?:[^\\S\\n]{1,9}(?:for|to|on|of)(?:[^\\S\\n]{1,9}[\\w'-]{1,30}){1,4}?)?(?:[^\\S\\n]{0,9}(?:\\bis\\b|\\bwas\\b|\\bare\\b|:|->)|[^\\S\\n]{1,9}[-\u2013\u2014](?=[^\\S\\n]))(?:[^\\S\\n]{1,9}(?:currently|now|still)(?=[^\\S\\n]))?[^\\S\\n]{0,9}["'\`]?([^\\s"'\`(){}\\[\\],;]{6,400})`, 'gi') },
 ];
-const ordinary = /^(?:(?:required|missing|invalid|needed|stored|expired|optional|passed|string|number|boolean|unknown|undefined|bearer|basic|always|never|checked|correct|wrong|loaded|created|changed|rotated|entered|given|taken|provided|configured|encrypted|enabled|disabled|true|false|hidden|redacted|example|different|available|posted|listed|shared|unchanged|currently|https?:\/\/[^\s@?]*|[fu]\/[\w-]+\/[\w./ -]+|\$(?:var|res):.*)[.!?]?)$/i;
+const ordinary = /^(?:(?:required|missing|invalid|needed|stored|expired|optional|passed|string|number|boolean|unknown|undefined|bearer|basic|always|never|checked|correct|wrong|loaded|created|changed|rotated|entered|given|taken|provided|configured|encrypted|enabled|disabled|true|false|hidden|redacted|example|different|available|posted|listed|shared|unchanged|currently|emailed|sent|distributed|printed|announced|texted|username|user|email|login|https?:\/\/[^\s@?]*|[fu]\/[\w-]+\/[\w./ -]+|\$(?:var|res):.*)[.!?]?)$/i;
 const placeholder = /^(?:\$?\{.*\}|<.*>|\*+|\.+|x+)$/i;
 const secretName = new RegExp(sure, 'i');
 const keyName = /[_-]key$/i;
@@ -72,6 +72,8 @@ function ruleOfLine(line: string, wraps: number): string | null {
       const bare = sentence ? value.replace(/[.!?:]+$/, '') : value;
       const ended = /[.!?]$/.test(value) || !value.endsWith(':') && /^["'`]?\s*(?:[.!?)]|$)/.test(line.slice(match.index + match[0].length));
       if (sentence && /^[A-Za-z]+$/.test(bare) && !ended) continue;
+      // Drink and raffle tokens are club English; a real one has digits.
+      if (sentence && /^token/i.test(match[0]) && !/\d/.test(bare)) continue;
       if (suspicious(bare)) return rule;
     }
   }
@@ -108,10 +110,13 @@ const nextCell = /(?::\s{0,20})?(?:<\/(?:p|span|strong|b|em)>\s{0,20}){0,4}<\/(?
 const readable = (html: string) => decodeEntities(html.replace(nextCell, ': ')
   .replace(/<(?:br|\/p|\/h[1-6]|\/li|\/tr|\/td|\/th|\/div|\/dt|\/dd|\/blockquote|\/figure|\/pre)\s*\/?>/gi, '\n').replace(/<[^<>]*>/g, ''));
 
+// In the stored markup a tag is not part of a word ("required.</p>"): one without attributes goes, others are set apart.
+const spaced = (html: string) => html.replace(/<\/?[a-zA-Z][a-zA-Z0-9]{0,9}\s{0,9}\/?>/g, ' ').replace(/<(?=\/?[a-zA-Z])/g, ' <');
+
 /** As stored and, for markup or entities, as a reader sees it; the block editor's curly quotes count as quotes. */
 export function credentialRule(text: string): string | null {
   const plain = (value: string) => value.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\xa0/g, ' ');
-  return ruleOfText(plain(text)) ?? (/[<&]/.test(text) ? ruleOfText(plain(readable(text))) : null);
+  return ruleOfText(plain(spaced(text))) ?? (/[<&]/.test(text) ? ruleOfText(plain(readable(text))) : null);
 }
 
 /** A name/value row (an option, a post meta entry, a header): the name decides about the value beside it. */

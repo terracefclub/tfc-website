@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { credentialRule, parseAccepted, rowRule, scanImport, scanValue } from '../tools/wp-import/credential-scan';
 import { scanSource } from '../tools/wp-import/credential-source';
 import { buildPlan } from '../tools/wp-import/map';
+import { convertBody } from '../tools/wp-import/sanitize';
 import { fixtureXml } from '../tools/wp-import/write-fixture-plan';
 
 // Every credential here is made up and assembled at run time, so no committed line looks like one.
@@ -64,6 +65,14 @@ describe('each form is detected', () => {
   );
   for (const [form, text, rule] of cases) test(form, () => expect(credentialRule(`Before.\n${text}`)).toBe(rule));
 
+  test('real values wrapped in a page, as stored and as converted', () => {
+    for (const body of [
+      `<p>The password is ${fake}.</p>`, '<p>The password is Hunter2!x.</p>', `<p>The password is <strong>${fake}</strong></p>`, '<p>The wifi password is sunshine.</p>',
+      '<p>The wifi password is <em>sunshine</em></p>', `<p>Password: ${fake}</p>`, `<p>Password = ${fake}</p>`, `<p>The token is ${fake}</p>`,
+      `<p>Passwords are ${fake}</p>`, `<p>The password is a&lt;${fake}</p>`,
+    ]) for (const text of [body, convertBody(body).html]) expect({ text, found: credentialRule(text) !== null }).toEqual({ text, found: true });
+  });
+
   test('option and post meta rows: the name decides about the value beside it', () => {
     for (const row of [{ meta_key: '_smtp_password', meta_value: 'sunshine' }, { option_name: 'mailserver_pass', option_value: 'sunshine' }, { name: 'api_key', value: fake }]) {
       expect(scanValue(row, 'row').map(item => item.rule)).toEqual(["row under a credential's name"]);
@@ -85,7 +94,7 @@ describe('each form is detected', () => {
 
 describe('benign content passes', () => {
   test('ordinary club writing', () => {
-    for (const text of [
+    const sentences = [
       'Members can reset their password from the sign-in page.', 'The password is available from the house manager', 'The password is required.',
       'The secret was revealed at dinner; the pass was extended.', 'Keynote: "A night of jazz"', 'Basic membership is open to all.',
       'that club will have been open from nine till five next year', 'Read https://princetonterraceclub.org/wp-content/uploads/2019/05/Spring-Newsletter-2019.pdf',
@@ -96,7 +105,15 @@ describe('benign content passes', () => {
       'When the motion passed, "everyone cheered loudly" at once.', 'Compass: "North Star" theme night', 'Passes: 2024-25 season',
       'Basic 2024-2025 membership is open', 'The password is different.', 'The passphrase is posted: upstairs',
       '<table><tr><th>Password</th><th>Username</th></tr></table>',
-    ]) expect({ text, rule: credentialRule(text) }).toEqual({ text, rule: null });
+      'The password was changed.', 'The password is required.', 'Wifi password: <em>ask at the desk</em>', 'The passcode is emailed',
+      'Drink tokens are non-refundable.', 'Tokens are transferable.', 'Token - Redeemable.', 'Passwords for members are distributed.',
+    ];
+    // As typed, as stored in a page, and as the importer converts it.
+    for (const sentence of sentences) for (const text of [sentence, `<p>${sentence}</p>`, convertBody(`<p>${sentence}</p>`).html]) {
+      expect({ text, rule: credentialRule(text) }).toEqual({ text, rule: null });
+    }
+    const header = '<table><tbody><tr><td>Password</td><td>Username</td></tr></tbody></table>';
+    for (const text of [header, convertBody(header).html]) expect(credentialRule(text)).toBeNull();
   });
   test("the importer's existing fixtures", () => {
     for (const file of [fixtureXml, fileURLToPath(new URL('./fixtures/wp-import/gates.wxr.xml', import.meta.url))]) {

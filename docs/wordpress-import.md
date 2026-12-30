@@ -279,11 +279,14 @@ narrowed for prose. A label and its value in neighbouring table cells or blocks 
 **For a false alarm**, read the whole named field, then pass its ID to both stages: `--accept-findings ID,ID` on `plan`
 (or `dry-run`) and on each applier command. A changed text gets a new ID.
 
+**False alarms that remain** include a quoted title after "Secret" or "Secrets" (`Secrets: "What we never told you"`, or a
+heading "The Secret" above a quoted line). Accept these by ID.
+
 **It does not find:**
 
 - anything inside media files (PDF, Office, image or other attachments), which `attach-media` uploads unread;
 - a password that no name or word introduces (`login("club", "sunshine")`), or one that is itself a plain name (`my_password`);
-- in a sentence: a password introduced only by "pass", "secret" or "credential", or a word-only password followed by more words ("the password is sunshine for now"), or one that is a word such as "different" or "posted";
+- in a sentence: a token with no digit, a password introduced only by "pass", "secret" or "credential", or a word-only password followed by more words ("the password is sunshine for now"), or one that is a word such as "different" or "posted";
 - in what would be imported, a label and value in separate `<div>` blocks of a post or page (the sanitizer drops the `div` tags first; the export findings still list it);
 - a label and value in separate table columns (a header row above a value row), list items or separate paragraphs;
 - long random text of no known format (there is no entropy rule, unlike Womb);
