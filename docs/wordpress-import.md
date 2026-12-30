@@ -254,6 +254,49 @@ report under `links` and flag the document `unresolved-links` (**non-blocking**)
 Once the originals are attached, the [`finish-media` step](#upload-links-and-pending-media) rewrites upload links and images
 that match an attached file to the local media path. The planner itself downloads and rewrites nothing.
 
+## Credential scan
+
+The export, and anything pasted into a WordPress page, may hold passwords or keys. The planner and the applier both check
+before anything is written (`web/tools/wp-import/credential-scan.ts`). A finding names a place (collection and source
+ordinal, field) and a rule, **never the text**, plus a 16-character ID bound to that text.
+
+| Where | On a finding |
+| --- | --- |
+| What would be imported: every field of every plan document, redirect paths, the `menus` of the settings file | **Refused.** `plan` writes no plan; every applier command that takes `--plan` (the dry run too) stops before the database is opened, so there is no document, run or journal row. Exit status 1. `rollback` is not checked |
+| Anywhere else in the export (post meta that is not imported, comments, skipped records) | Listed on standard error and in the report's `credentialScan.exportFindings`; the plan is still written. Change a real credential anyway |
+
+A plan, settings file or export that cannot be read, or a scan that fails, also stops the command.
+
+It looks for private keys and common token formats (GitHub, GitLab, Slack, Stripe, AWS, Google, SendGrid, Mailchimp,
+JWT); values given to names such as `password` or `API_KEY`, in code, SQL rows or a sentence; authorization headers;
+passwords in addresses and on command lines; `define(...)` keys, salts and passwords; PHP-serialized options and post
+meta; WordPress application passwords as WordPress shows them; `meta_key`/`option_name` and name/value rows whose name is
+a credential's; and base64 wrapping any of these, at most twice. The rules follow Womb's `tools/windmill-import-plan.py`,
+narrowed for prose. A label and its value in neighbouring table cells or blocks are read as `label: value`. A link with a
+`?token=` (or similar) value is flagged on purpose, since such a link often grants access; accept it if it does not.
+
+**For a real finding**, change the credential where it is used, remove it from WordPress, then export and plan again.
+**For a false alarm**, read the whole named field, then pass its ID to both stages: `--accept-findings ID,ID` on `plan`
+(or `dry-run`) and on each applier command. A changed text gets a new ID.
+
+**False alarms that remain** include a quoted title after "Secret" or "Secrets" (`Secrets: "What we never told you"`, or a
+heading "The Secret" above a quoted line). Accept these by ID.
+
+**It does not find:**
+
+- anything inside media files (PDF, Office, image or other attachments), which `attach-media` uploads unread;
+- a password that no name or word introduces (`login("club", "sunshine")`), or one that is itself a plain name (`my_password`);
+- in a sentence: a token with no digit, a password introduced only by "pass", "secret" or "credential", or a word-only password followed by more words ("the password is sunshine for now"), or one that is a word such as "different" or "posted";
+- in what would be imported, a label and value in separate `<div>` blocks of a post or page (the sanitizer drops the `div` tags first; the export findings still list it);
+- a label and value in separate table columns (a header row above a value row), list items or separate paragraphs;
+- long random text of no known format (there is no entropy rule, unlike Womb);
+- base64 broken over lines or with nothing that says what it is, and hexadecimal, URL-encoded, compressed or encrypted text;
+- a `define(...)`, serialized value or sentence split over two lines or paragraphs;
+- a value under four characters, a `..._key` name whose value does not mix letters and digits, or an application password written without spaces and without a name;
+- XML comments, and content the planner never sees (the SQL dump and its other tables).
+
+A clean result is not proof that the content holds no credential; still review it.
+
 ## Reports
 
 - **Planner report** (`kind: wp-import-dry-run-report`): counts by source type and status, mapped counts by collection,

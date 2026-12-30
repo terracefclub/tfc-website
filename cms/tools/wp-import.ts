@@ -10,6 +10,8 @@ import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { getPayload } from 'payload'
 import { cmsRuntimeOrigin } from '../src/runtime-policy'
+import { CredentialRefused, parseAccepted, refuseCredentials, scanImport } from '../../web/tools/wp-import/credential-scan'
+import { validatePlan } from '../../web/tools/wp-import/plan-schema'
 import { OutputRefused, writePrivateJson } from '../../web/tools/private-output'
 import { isLocalDatabase, productionTarget } from './local-database'
 import { apply, dryRun, publishExisting, rollback } from './wp-import/apply'
@@ -17,8 +19,8 @@ import { attachMedia } from './wp-import/media'
 import { finishMedia } from './wp-import/finish'
 import { importMenus } from './wp-import/menus'
 
-const usage = 'Usage: wp-import.ts dry-run|apply --plan PLAN [--report OUT] [--publish] [--run-id ID] [--overwrite-edited] | attach-media --plan PLAN --media DIR [--report OUT] [--run-id ID] [--dry-run] | finish-media --plan PLAN [--report OUT] [--run-id ID] [--dry-run] | menus --plan PLAN --settings FILE [--report OUT] [--run-id ID] [--dry-run] | publish --plan PLAN [--report OUT] [--run-id ID] [--dry-run] | rollback --run ID [--report OUT] [--discard-edits] [--allow-missing-files] [--take-over-stale [--stale-after-minutes N]] [--allow-nonlocal-database] [--confirm-production]'
-const valueFlags = new Set(['--plan', '--settings', '--media', '--report', '--run-id', '--run', '--stale-after-minutes'])
+const usage = 'Usage: wp-import.ts dry-run|apply --plan PLAN [--report OUT] [--publish] [--run-id ID] [--overwrite-edited] | attach-media --plan PLAN --media DIR [--report OUT] [--run-id ID] [--dry-run] | finish-media --plan PLAN [--report OUT] [--run-id ID] [--dry-run] | menus --plan PLAN --settings FILE [--report OUT] [--run-id ID] [--dry-run] | publish --plan PLAN [--report OUT] [--run-id ID] [--dry-run] | rollback --run ID [--report OUT] [--discard-edits] [--allow-missing-files] [--take-over-stale [--stale-after-minutes N]] [--allow-nonlocal-database] [--confirm-production]; every command with --plan also takes --accept-findings ID,ID'
+const valueFlags = new Set(['--plan', '--settings', '--media', '--report', '--run-id', '--run', '--stale-after-minutes', '--accept-findings'])
 const boolFlags = new Set(['--publish', '--overwrite-edited', '--dry-run', '--discard-edits', '--allow-missing-files', '--take-over-stale', '--allow-nonlocal-database', '--confirm-production'])
 /** apply, rollback, and publish, attach-media or finish-media without --dry-run change the database; dry runs do not. */
 export const writes = (command: string, flags: Set<string>) => command === 'apply' || command === 'rollback' || (['publish', 'attach-media', 'finish-media', 'menus'].includes(command) && !flags.has('--dry-run'))
@@ -39,6 +41,7 @@ export function parseArgs(argv: string[]) {
   if ((flags.has('--dry-run') && !['publish', 'attach-media', 'finish-media', 'menus'].includes(command)) || (flags.has('--allow-missing-files') && command !== 'rollback') || (['publish', 'finish-media', 'menus'].includes(command) && (flags.has('--publish') || flags.has('--overwrite-edited')))) throw new Error(usage)
   if (values['--stale-after-minutes'] !== undefined && (command !== 'rollback' || !flags.has('--take-over-stale') || !/^[1-9]\d{0,6}$/.test(values['--stale-after-minutes']))) throw new Error(usage)
   if (command === 'rollback' ? !values['--run'] || values['--plan'] : !values['--plan'] || values['--run']) throw new Error(usage)
+  if (!parseAccepted(values['--accept-findings']) || (command === 'rollback' && values['--accept-findings'] !== undefined)) throw new Error(usage)
   if (command === 'menus' ? !values['--settings'] : values['--settings'] !== undefined) throw new Error(usage)
   if (flags.has('--confirm-production') && !writes(command, flags)) throw new Error(usage)
   return { command, values, flags }
@@ -66,11 +69,24 @@ export function productionGuard(env: Record<string, string | undefined>, command
  */
 export function failureLine(error: unknown): string {
   if (error instanceof OutputRefused) return error.message // fixed text, never a path
+  if (error instanceof CredentialRefused) return error.message // places, rule names and finding IDs, never the text
   const message = error instanceof Error ? error.message : ''
   if (message === 'plan-file-permissions') return 'The plan file must be owned by you and readable only by its owner (mode 0600). Copy it into an owner-only directory outside every Git checkout, run chmod 600 on the copy, and use that path.'
   if (message === 'plan-file-unsafe') return 'The plan file must be a regular file (not a link or directory) of reasonable size.'
   if (message === 'plan-file-relative') return 'Give the plan file as an absolute path.'
   return message.startsWith('Usage') || message.startsWith('The database') || message.startsWith('Run id') || message.startsWith('Invalid import plan') ? message : 'WordPress import failed. Nothing further was attempted; inspect the run ledger before retrying.'
+}
+
+/**
+ * Reads what a command would import and refuses a suspected credential in it. It runs before the database is opened, so a refusal writes
+ * nothing. A file that is unreadable, is not a valid plan or makes the scan fail also stops the command here.
+ */
+export function readImport(command: string, values: Record<string, string>): { plan: unknown; settings: unknown } {
+  const plan = readPlan(values['--plan'])
+  const settings = command === 'menus' ? readPlan(values['--settings']) : undefined
+  const menus = settings === undefined ? undefined : (settings as { menus?: unknown }).menus
+  refuseCredentials(scanImport(validatePlan(plan), menus), parseAccepted(values['--accept-findings'])!)
+  return { plan, settings }
 }
 
 export function readPlan(path: string): unknown {
@@ -96,6 +112,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<neve
     const { command, values, flags } = parseArgs(argv)
     if (!isLocalDatabase(process.env.DATABASE_URI) && !flags.has('--allow-nonlocal-database')) throw new Error('The database is not local. Pass --allow-nonlocal-database only for an approved target.')
     productionGuard(process.env, command, flags)
+    const { plan, settings } = command === 'rollback' ? { plan: undefined, settings: undefined } : readImport(command, values)
     const { default: config } = await import('../src/payload.config')
     payload = await getPayload({ config })
     let report: unknown, summary: Record<string, unknown>
@@ -104,23 +121,22 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<neve
       report = result; summary = { ...result }
       if (!result.ok) exit = 1
     } else if (command === 'attach-media') {
-      const run = await attachMedia(payload, readPlan(values['--plan']), values['--media'], { write: !flags.has('--dry-run'), runId: values['--run-id'] })
+      const run = await attachMedia(payload, plan, values['--media'], { write: !flags.has('--dry-run'), runId: values['--run-id'] })
       report = run; summary = { mode: run.mode, runId: run.runId, counts: run.counts }
       if (run.counts.failed) exit = 1
     } else if (command === 'finish-media') {
-      const run = await finishMedia(payload, readPlan(values['--plan']), { write: !flags.has('--dry-run'), runId: values['--run-id'] })
+      const run = await finishMedia(payload, plan, { write: !flags.has('--dry-run'), runId: values['--run-id'] })
       report = run; summary = { mode: run.mode, runId: run.runId, counts: run.counts }
       if (run.counts.failed) exit = 1
     } else if (command === 'menus') {
-      const run = await importMenus(payload, readPlan(values['--plan']), readPlan(values['--settings']), { write: !flags.has('--dry-run'), runId: values['--run-id'] })
+      const run = await importMenus(payload, plan, settings, { write: !flags.has('--dry-run'), runId: values['--run-id'] })
       report = run; summary = { mode: run.mode, runId: run.runId, counts: run.counts }
       if (run.counts.failed) exit = 1
     } else if (command === 'publish') {
-      const run = await publishExisting(payload, readPlan(values['--plan']), { write: !flags.has('--dry-run'), runId: values['--run-id'] })
+      const run = await publishExisting(payload, plan, { write: !flags.has('--dry-run'), runId: values['--run-id'] })
       report = run; summary = { mode: run.mode, runId: run.runId, counts: run.counts }
       if (run.counts.failed) exit = 1
     } else {
-      const plan = readPlan(values['--plan'])
       const run = command === 'apply'
         ? await apply(payload, plan, { publish: flags.has('--publish'), runId: values['--run-id'], overwriteEdited: flags.has('--overwrite-edited') })
         : await dryRun(payload, plan, { publish: flags.has('--publish'), overwriteEdited: flags.has('--overwrite-edited') })
