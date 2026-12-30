@@ -272,7 +272,8 @@ JWT); values given to names such as `password` or `API_KEY`, in code, SQL rows o
 passwords in addresses and on command lines; `define(...)` keys, salts and passwords; PHP-serialized options and post
 meta; WordPress application passwords as WordPress shows them; `meta_key`/`option_name` and name/value rows whose name is
 a credential's; and base64 wrapping any of these, at most twice. The rules follow Womb's `tools/windmill-import-plan.py`,
-narrowed for prose.
+narrowed for prose. A label and its value in neighbouring table cells or blocks are read as `label: value`. A link with a
+`?token=` (or similar) value is flagged on purpose, since such a link often grants access; accept it if it does not.
 
 **For a real finding**, change the credential where it is used, remove it from WordPress, then export and plan again.
 **For a false alarm**, read the whole named field, then pass its ID to both stages: `--accept-findings ID,ID` on `plan`
@@ -282,7 +283,9 @@ narrowed for prose.
 
 - anything inside media files (PDF, Office, image or other attachments), which `attach-media` uploads unread;
 - a password that no name or word introduces (`login("club", "sunshine")`), or one that is itself a plain name (`my_password`);
-- in a sentence: a password introduced only by "pass", "secret" or "credential", or a word-only password followed by more words ("the password is sunshine for now");
+- in a sentence: a password introduced only by "pass", "secret" or "credential", or a word-only password followed by more words ("the password is sunshine for now"), or one that is a word such as "different" or "posted";
+- in what would be imported, a label and value in separate `<div>` blocks of a post or page (the sanitizer drops the `div` tags first; the export findings still list it);
+- a label and value in separate table columns (a header row above a value row), list items or separate paragraphs;
 - long random text of no known format (there is no entropy rule, unlike Womb);
 - base64 broken over lines or with nothing that says what it is, and hexadecimal, URL-encoded, compressed or encrypted text;
 - a `define(...)`, serialized value or sentence split over two lines or paragraphs;

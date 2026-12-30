@@ -6,14 +6,17 @@ import { decodeEntities } from './sanitize';
 
 export type Finding = { place: string; rule: string; id: string };
 
-const words = '(?:pass(?:word|wd|code|phrase)?|pwd|secret|token|api[ _-]?key|access[ _-]?key|private[ _-]?key|credentials?)';
+// `pass` and `secret` must not be the start of another word (Passes, passed, secretary) or the end of one (Compass).
+const barePass = '(?<!com|sur|by|tres|under|over|en)pass(?![a-z])';
+const secretWord = 'secret(?!ar|ive|ion|ly)';
+const words = `(?:pass(?:word|wd|code|phrase|key)|${barePass}|pwd|${secretWord}|token|api[ _-]?key|access[ _-]?key|private[ _-]?key|credentials?)`;
 // In a sentence `pass`, `secret` and `credential` alone are ordinary club English, so prose needs a narrower word.
 const proseWords = '(?:pass(?:word|wd|code|phrase)|pwd|token|api[ _-]?key|access[ _-]?key|private[ _-]?key)';
 const named = "value given to a credential's name";
 // What wp-config.php and PHP's serialize() (options and post meta) put under a credential's name.
 const constant = (name: string) => `\\bdefine\\s{0,9}\\(\\s{0,40}["'](?:${name})["']\\s{0,40},\\s{0,40}(?:'((?:[^'\\\\\\n]|\\\\.){4,400})'|"((?:[^"\\\\\\n]|\\\\.){4,400})")`;
 const serialized = (name: string) => `s:\\d{1,7}:\\\\{0,3}"[\\w\\\\*.: -]{0,60}?(?:${name})[\\w\\\\*.: -]{0,60}?\\\\{0,3}";s:\\d{1,7}:\\\\{0,3}"((?:(?!\\\\{0,3}";)[^\\n]){4,400})`;
-const sure = '(?<!com)pass(?!ion|enger)|pwd|secret|token|credential|salt|(?:api|auth|private|access|client|licen[cs]e|nonce|logged_in)[_-]?key';
+const sure = `(?<!com)pass(?!ion|enger|ed|es|over)|pwd|${secretWord}|token|credential|salt|(?:api|auth|private|access|client|licen[cs]e|nonce|logged_in)[_-]?key`;
 
 // Each rule's last group that matched, if it has groups, is the suspected value. Every repetition is bounded.
 // `mixed`: any other "..._key" holds a credential only where the value has both letters and digits.
@@ -27,14 +30,15 @@ const rules: Rule[] = [
   { rule: 'wp-config constant', mixed: true, pattern: new RegExp(constant('\\w{0,60}_KEY'), 'gi') },
   { rule: 'serialized PHP value', mixed: true, pattern: new RegExp(serialized('[_-]key'), 'gi') },
   { rule: named, pattern: new RegExp(`${words}\\w{0,40}["'\\]]{0,3}\\s{0,20}(?:=>|=|:|,)\\s{0,20}(?:base64_decode|(?:base64\\.)?b64decode|atob|Buffer\\.from)\\s{0,9}\\(\\s{0,9}b?["'\`]([^"'\`\\n]{4,400})`, 'gi') },
-  { rule: 'authorization header', pattern: /\b(?:Bearer|Basic)\s{1,9}(?=[\w.~+/=-]{0,400}\d)[\w.~+/=-]{8}/g },
+  { rule: 'authorization header', pattern: /\b(?:Bearer|Basic)\s{1,9}(?=[\w.~+/=-]{0,400}\d)(?=[\d./-]{0,400}[A-Za-z_~+=])[\w.~+/=-]{8}/g },
   { rule: 'password on a command line', pattern: /(?:\s-u|--user)[ =]["']?[^\s:"'${]{1,99}:([^\s"'${]{4,400})/g },
   { rule: 'password on a command line', pattern: new RegExp(`--${words}[ =]["']?([^\\s"'$({-][^\\s"']{5,400})`, 'gi') },
   { rule: named, pattern: new RegExp(`${words}\\w{0,40}["'\\]]{0,3}\\s{0,20}(?::\\s{0,9}\\w{1,40}\\s{0,9})?(?:=>|:=|[=!]=|=|:|,)=?\\s{0,20}[a-z]?["'\`]([^"'\`\\n]{6,400})["'\`]`, 'gi') },
-  { rule: named, pattern: new RegExp(`${words}\\w{0,40}(?:=|:\\s{0,9})((?=[^\\s"'\`]{0,400}\\d)[^\\s"'\`$(){}\\[\\].,;]{6,400})`, 'gi') },
-  { rule: 'credential in a sentence', sentence: true, pattern: new RegExp(`\\b${proseWords}\\b[^\\S\\n]{0,9}(?:\\bis\\b|\\bwas\\b|:|->)[^\\S\\n]{0,9}["'\`]?([^\\s"'\`(){}\\[\\],;]{6,400})`, 'gi') },
+  { rule: named, pattern: new RegExp(`${words}\\w{0,40}\\s{0,9}(?:=|:)\\s{0,9}((?=[^\\s"'\`]{0,400}\\d)[^\\s"'\`$(){}\\[\\].,;]{6,400})`, 'gi') },
+  // "password is X", "passwords are X", "password for the wifi is currently X", "password - X".
+  { rule: 'credential in a sentence', sentence: true, pattern: new RegExp(`\\b${proseWords}s?\\b(?:[^\\S\\n]{1,9}(?:for|to|on|of)(?:[^\\S\\n]{1,9}[\\w'-]{1,30}){1,4}?)?(?:[^\\S\\n]{0,9}(?:\\bis\\b|\\bwas\\b|\\bare\\b|:|->)|[^\\S\\n]{1,9}[-\u2013\u2014](?=[^\\S\\n]))(?:[^\\S\\n]{1,9}(?:currently|now|still)(?=[^\\S\\n]))?[^\\S\\n]{0,9}["'\`]?([^\\s"'\`(){}\\[\\],;]{6,400})`, 'gi') },
 ];
-const ordinary = /^(?:(?:required|missing|invalid|needed|stored|expired|optional|passed|string|number|boolean|unknown|undefined|bearer|basic|always|never|checked|correct|wrong|loaded|created|changed|rotated|entered|given|taken|provided|configured|encrypted|enabled|disabled|true|false|hidden|redacted|example|https?:\/\/[^\s@?]*|[fu]\/[\w-]+\/[\w./ -]+|\$(?:var|res):.*)[.!?]?)$/i;
+const ordinary = /^(?:(?:required|missing|invalid|needed|stored|expired|optional|passed|string|number|boolean|unknown|undefined|bearer|basic|always|never|checked|correct|wrong|loaded|created|changed|rotated|entered|given|taken|provided|configured|encrypted|enabled|disabled|true|false|hidden|redacted|example|different|available|posted|listed|shared|unchanged|currently|https?:\/\/[^\s@?]*|[fu]\/[\w-]+\/[\w./ -]+|\$(?:var|res):.*)[.!?]?)$/i;
 const placeholder = /^(?:\$?\{.*\}|<.*>|\*+|\.+|x+)$/i;
 const secretName = new RegExp(sure, 'i');
 const keyName = /[_-]key$/i;
@@ -65,8 +69,10 @@ function ruleOfLine(line: string, wraps: number): string | null {
       const value = match.slice(1).filter(group => group !== undefined).pop()!;
       if (mixed && !lettersAndDigits(value)) continue;
       // "The password is available from the steward" goes on; "the password is sunshine." ends.
-      if (sentence && /^[A-Za-z]+$/.test(value) && !/^["'`]?\s*(?:[.!?)]|$)/.test(line.slice(match.index + match[0].length))) continue;
-      if (suspicious(sentence ? value.replace(/[.!?]+$/, '') : value)) return rule;
+      const bare = sentence ? value.replace(/[.!?:]+$/, '') : value;
+      const ended = /[.!?]$/.test(value) || !value.endsWith(':') && /^["'`]?\s*(?:[.!?)]|$)/.test(line.slice(match.index + match[0].length));
+      if (sentence && /^[A-Za-z]+$/.test(bare) && !ended) continue;
+      if (suspicious(bare)) return rule;
     }
   }
   for (const match of line.matchAll(/:\/\/([^\s@"'`]{1,400})@/g)) {
@@ -96,8 +102,11 @@ function ruleOfText(text: string, wraps = 2): string | null {
   return null;
 }
 
-// Tags out, block ends as line breaks. Unlike htmlToText it stays linear on a long run of unclosed "<".
-const readable = (html: string) => decodeEntities(html.replace(/<(?:br|\/p|\/h[2-6]|\/li|\/tr|\/blockquote|\/figure|\/pre)\s*\/?>/gi, '\n').replace(/<[^<>]*>/g, ''));
+// A label in one cell or block and its value in the next read as "label: value".
+const nextCell = /(?::\s{0,20})?(?:<\/(?:p|span|strong|b|em)>\s{0,20}){0,4}<\/(?:td|th|div|dt|h[1-6])>\s{0,20}(?:<(?:td|div|dd|p|span|strong|b|em)\b[^<>]{0,200}>\s{0,20}){1,4}/gi;
+// Tags out, other block ends as line breaks. Unlike htmlToText it stays linear on a long run of unclosed "<".
+const readable = (html: string) => decodeEntities(html.replace(nextCell, ': ')
+  .replace(/<(?:br|\/p|\/h[1-6]|\/li|\/tr|\/td|\/th|\/div|\/dt|\/dd|\/blockquote|\/figure|\/pre)\s*\/?>/gi, '\n').replace(/<[^<>]*>/g, ''));
 
 /** As stored and, for markup or entities, as a reader sees it; the block editor's curly quotes count as quotes. */
 export function credentialRule(text: string): string | null {

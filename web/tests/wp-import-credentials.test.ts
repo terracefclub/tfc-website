@@ -46,6 +46,22 @@ describe('each form is detected', () => {
     ['HTML markup and entities', `<p>Wifi <em>pass&#119;ord</em> is <strong>${fake}</strong></p>`, 'credential in a sentence'],
     ['curly quotes', `define(\u2018DB_PASSWORD\u2019, \u2018${fake}\u2019);`, 'wp-config constant'],
   ];
+  const cell = (tag: string) => `<${tag}>WiFi password</${tag}>\n<${tag}>${fake}</${tag}>`;
+  cases.push(
+    ['table row', `<table><tr>${cell('td')}</tr></table>`, "value given to a credential's name"],
+    ['header cell and value cell', `<tr><th>WiFi password:</th><td>${fake}</td></tr>`, "value given to a credential's name"],
+    ['divs', cell('div'), "value given to a credential's name"],
+    ['heading then paragraph', `<h3>WiFi password</h3><p>${fake}</p>`, "value given to a credential's name"],
+    ['spaced assignment', `Password = ${fake}`, "value given to a credential's name"],
+    ['spaced assignment to a setting', `DB_PASSWORD = ${fake}`, "value given to a credential's name"],
+    ['database password', `db_password=${fake}`, "value given to a credential's name"],
+    ['short pass name', `smtp_pass: ${fake}`, "value given to a credential's name"],
+    ['for the wifi', `The password for the wifi is ${fake}`, 'credential in a sentence'],
+    ['currently', `The password is currently ${fake}`, 'credential in a sentence'],
+    ['plural', `The passwords are ${fake}`, 'credential in a sentence'],
+    ['dash', `WiFi password - ${fake}`, 'credential in a sentence'],
+    ['token in a link', `<a href="https://example.org/event?token=ab12cd34ef">RSVP</a>`, "value given to a credential's name"],
+  );
   for (const [form, text, rule] of cases) test(form, () => expect(credentialRule(`Before.\n${text}`)).toBe(rule));
 
   test('option and post meta rows: the name decides about the value beside it', () => {
@@ -75,6 +91,11 @@ describe('benign content passes', () => {
       'that club will have been open from nine till five next year', 'Read https://princetonterraceclub.org/wp-content/uploads/2019/05/Spring-Newsletter-2019.pdf',
       "define('WP_DEBUG', 'false');", 'a:2:{s:5:"width";i:800;s:6:"height";i:600;}', 'Contact president@example.invalid or see https://example.invalid/@club',
       'Passport photos: bring two. Token of thanks to our sponsors!',
+      '"Great year," said the secretary, "we are thrilled with it".', 'Our secretary, \u201cJane Smith\u201d, will take minutes.',
+      'Secretary: jsmith26@princeton.edu', 'Call the secretary: 609-555-0100', 'Passover: 6:30pm in the dining room',
+      'When the motion passed, "everyone cheered loudly" at once.', 'Compass: "North Star" theme night', 'Passes: 2024-25 season',
+      'Basic 2024-2025 membership is open', 'The password is different.', 'The passphrase is posted: upstairs',
+      '<table><tr><th>Password</th><th>Username</th></tr></table>',
     ]) expect({ text, rule: credentialRule(text) }).toEqual({ text, rule: null });
   });
   test("the importer's existing fixtures", () => {
@@ -116,6 +137,19 @@ describe('the planner stops before writing a plan', () => {
     expect(result.stderr).toContain("meta_value: row under a credential's name");
     expect(result.stdout + result.stderr).not.toContain(fake);
     expect(readFileSync(out, 'utf8')).not.toContain(fake);
+  });
+  test('a refused plan leaves no link target, redirect or shortcode name in the report or on screen', () => {
+    const key = token(['gh', 'p_']);
+    const input = original.replace('Welcome to the fixture club.', `Welcome to the fixture club. <a href="/${key}">here</a> [${key} id="1"]`);
+    const report = join(directory, 'refused.json');
+    const result = run(input, ['plan', '--out', join(directory, 'none.json'), '--report', report]);
+    expect(result.status).toBe(1);
+    for (const text of [result.stdout, result.stderr, readFileSync(report, 'utf8')]) expect(text.toLowerCase()).not.toContain(key.toLowerCase());
+  });
+  test('a label and value in table cells of a page are refused; in div blocks, which the importer flattens, they are reported', () => {
+    const page = (body: string) => original.replace('Welcome to the fixture club.', body);
+    expect(scanImport(buildPlan(page(`<table><tbody><tr><td>WiFi password</td><td>${fake}</td></tr></tbody></table>`))).length).toBe(1);
+    expect(scanSource(page(`<div>WiFi password</div><div>${fake}</div>`)).length).toBe(1);
   });
   test('input that cannot be read is refused: no plan', () => {
     const out = join(directory, 'broken.json');

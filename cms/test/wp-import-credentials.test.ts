@@ -76,7 +76,7 @@ test('the refusal comes before the database is opened; an unreadable plan is ref
   const id = /\[([0-9a-f]{16})\]/.exec(refused.err)![1]
   const accepted = run(['dry-run', '--plan', plan, '--accept-findings', id], env)
   expect(accepted.code).toBe(1)
-  expect(accepted.err).not.toContain('suspected credential')
+  expect(accepted.err).toStartWith('WordPress import failed.')
   writeFileSync(join(directory, 'broken.json'), '{"docs":', { mode: 0o600 })
   const broken = run(['apply', '--plan', join(directory, 'broken.json')], env)
   expect(broken.code).toBe(1)

@@ -48,7 +48,14 @@ if (import.meta.main) {
     const accepted = parseAccepted(args['accept-findings'])!;
     const refused = scanImport(plan).filter(item => !accepted.has(item.id));
     const elsewhere = scanSource(xml);
-    const report = { ...dryRunReport(plan, xml), credentialScan: { refused, exportFindings: elsewhere } };
+    const safe = dryRunReport(plan, xml);
+    // The report quotes link targets, redirect paths and shortcode names from the content; with a refusal any of them may be the credential.
+    if (refused.length) {
+      safe.links = { ...safe.links, unresolvedInternalTargets: [], oldSiteUploadLinks: [] };
+      safe.contentGates = { ...safe.contentGates, leftoverShortcodeNames: {} };
+      safe.redirects = [];
+    }
+    const report = { ...safe, credentialScan: { refused, exportFindings: elsewhere } };
     if (args.report) writePrivateJson(args.report, JSON.stringify(report, null, 2) + '\n');
     if (args.out && !refused.length) writePrivateJson(args.out, JSON.stringify(plan) + '\n');
     // Aggregate counts only: never record contents, names, URLs or paths.
